@@ -60,6 +60,8 @@
   const HAN = { 1: ['帥', '將'], 2: ['仕', '士'], 3: ['相', '象'], 4: ['傌', '馬'], 5: ['俥', '車'], 6: ['炮', '砲'], 7: ['兵', '卒'] };
   const VIET = { 1: 'Tg', 2: 'S', 3: 'T', 4: 'M', 5: 'X', 6: 'P', 7: 'B' };
 
+  const MODES = ['play', 'course', 'puzzle', 'games', 'analysis', 'online'];
+
   // ---------- Lưu trữ ----------
   const store = {
     get(k, d) { try { const v = localStorage.getItem('cotuong.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
@@ -138,7 +140,7 @@
     pos: Pos.start(), userSide: store.get('side', RED), level: store.get('level', 3),
     hist: [], state: 'user', pre: null, tok: 0, selected: -1, arrows: [], view: -1,
     coach: null, hintsUsed: 0, result: null, lastScore: 0,
-    startFen: null, // null = thế ban đầu; khác: ván bắt đầu từ thế cờ này (tàn cục, ván nhập vào)
+    flip: false, startFen: null, // null = thế ban đầu; khác: ván bắt đầu từ thế cờ này (tàn cục, ván nhập vào)
     opt: Object.assign({ warn: true, threats: true, han: true, sound: true }, store.get('opt', {})),
   };
 
@@ -756,7 +758,7 @@
   function newGame(keepSide) {
     S.tok++; engine.reset(); S.drill = null; S.startFen = null; S.gameTitle = null;
     if (!keepSide) S.userSide = store.get('side', RED);
-    S.pos = Pos.start(); S.hist = []; S.selected = -1; S.arrows = []; S.view = -1; S.result = null;
+    S.pos = Pos.start(); S.hist = []; S.selected = -1; S.arrows = []; S.view = -1; S.result = null; S.flip = false;
     S.hintsUsed = 0; S.lastScore = 0;
     S.coach = { title: 'Bắt đầu ván mới', cls: null, lines: ['Bạn cầm quân ' + sideName(S.userSide) + '. ' + (S.userSide === RED ? 'Bạn đi trước.' : 'Máy đi trước.'), 'Bấm "Gợi ý" bất cứ lúc nào để xem nước nên đi và lý do. Sau mỗi nước, thầy sẽ chấm điểm nước của bạn.'] };
     save(); render();
@@ -1040,7 +1042,10 @@
   const $ = (id) => document.getElementById(id);
   const boardEl = $('board'), piecesEl = $('pieces'), overlay = $('overlay');
   const X0 = 50, Y0 = 100, CELL = 100, W = 900, H = 1100;
-  const flipped = () => S.userSide === BLACK;
+  // S.flip: người dùng tự xoay bàn (đặt lại khi đổi chế độ hoặc ván mới)
+  const flipped = () => (S.userSide === BLACK) !== !!S.flip;
+  // bên được phép đi: phòng phân tích đi cả hai bên
+  const mySide = () => (S.mode === 'analysis' ? S.pos.side : S.userSide);
   function disp(sq) { let r = rowOf(sq), c = colOf(sq); if (flipped()) { r = 9 - r; c = 8 - c; } return [X0 + c * CELL, Y0 + r * CELL]; }
 
   function drawGrid() {
@@ -1078,12 +1083,13 @@
   let lastAnimated = null;
   function renderPieces() {
     const viewing = S.view >= 0;
-    const pos = viewing ? S.hist[S.view].before : S.pos;
-    const last = viewing ? null : S.hist[S.hist.length - 1];
+    const setup = S.mode === 'analysis' && AN.setup;
+    const pos = setup ? suPos() : viewing ? S.hist[S.view].before : S.pos;
+    const last = viewing || setup ? null : S.hist[S.hist.length - 1];
     const html = [];
-    const userTurn = S.state === 'user' && !viewing;
-    const hang = S.opt.threats && userTurn ? hangingSet(pos, S.userSide) : [];
-    const checkSq = pos.inCheck(pos.side) ? (pos.side > 0 ? pos.kR : pos.kB) : -1;
+    const userTurn = S.state === 'user' && !viewing && !setup;
+    const hang = S.opt.threats && userTurn ? hangingSet(pos, mySide()) : [];
+    const checkSq = !setup && pos.inCheck(pos.side) ? (pos.side > 0 ? pos.kR : pos.kB) : -1;
     for (let sq = 0; sq < 90; sq++) {
       const p = pos.b[sq]; if (!p) continue;
       const [x, y] = disp(sq), t = absT(p);
@@ -1113,6 +1119,7 @@
   }
   function renderOverlay() {
     const out = [];
+    if (S.mode === 'analysis' && AN.setup) { $('marks').innerHTML = ''; return; }
     const viewing = S.view >= 0;
     const last = viewing ? null : S.hist[S.hist.length - 1];
     if (last) for (const sq of [last.m & 127, last.m >> 7]) { const [x, y] = disp(sq); out.push(`<rect class="lastmove" x="${x - 46}" y="${y - 46}" width="92" height="92" rx="10"/>`); }
@@ -1135,6 +1142,13 @@
 
   function renderEval() {
     // điểm theo góc nhìn người chơi; S.lastScore luôn tính cho bên đang tới lượt? → chuẩn hoá
+    if (S.mode === 'analysis') {
+      const over = !AN.setup && !S.pos.legalMoves().length, known = !AN.setup && (over || AN.res);
+      const v = !known ? 0 : over ? -S.pos.side * MATE : AN.res.multi[0].score * S.pos.side, c = clampS(v);
+      $('evalFill').style.width = 50 + 50 * Math.tanh(c / 600) + '%';
+      $('evalText').textContent = !known ? '…' : Math.abs(v) > MATE - 500 ? sideName(sgn(v)) + (over ? ' thắng' : ' sắp thắng') : Math.abs(c) < 40 ? 'Cân bằng' : sideName(sgn(c)) + ' ưu thế ' + (Math.abs(c) / 100).toFixed(1);
+      return;
+    }
     let s = S.lastScore; // đã là góc nhìn người chơi
     if (S.result) s = S.result.winner === 0 ? 0 : S.result.winner === S.userSide ? MATE : -MATE;
     const cs = clampS(s);
@@ -1157,7 +1171,7 @@
     if (S.mode === 'play' && S.view < 0 && S.state === 'user' && S.hist.some((h) => h.by === 'user' && !h.cls)) html += `<div class="confirm"><button class="btn primary" data-act="analyze">Phân tích ván</button></div>`;
     if (c.confirm) html += `<div class="confirm"><button class="btn primary" data-act="undo-blunder">Đi lại nước này</button><button class="btn" data-act="keep-blunder">Vẫn đi</button></div>`;
     if (S.mode === 'puzzle') html += puzzleButtons();
-    html += gmButtons();
+    html += gmButtons() + csButtons();
     if (S.view >= 0) html += `<div class="confirm"><button class="btn" data-act="exit-view">← Về ván đang chơi</button></div>`;
     el.innerHTML = html;
   }
@@ -1172,6 +1186,19 @@
 
   function renderMoves() {
     const rows = [];
+    // học khai cuộc / phân tích: hiện cả đường đi, đánh dấu nước đang đứng (đang luyện thì chỉ hiện nước đã đi)
+    if ((S.mode === 'course' && CS.line && !CS.drill) || (S.mode === 'analysis' && AN.root)) {
+      const course = S.mode === 'course', p = course ? Pos.start() : anStart(), at = navPos(), off = p.side === RED ? 0 : 1;
+      const cells = (course ? CS.moves : AN.line.map((n) => n.m)).map((m, i) => {
+        const name = p.moveName(m), fork = !course && (i ? AN.line[i - 1] : AN.root).kids.length > 1; p.make(m);
+        return `<button class="mv${i === at - 1 ? ' on' : ''}" data-view="${i}">${esc(name)}${fork ? ' <i class="fork" title="Có nhánh khác">⑂</i>' : ''}</button>`;
+      });
+      if (off) cells.unshift('<span class="mv empty">…</span>');
+      for (let i = 0; i < cells.length; i += 2) rows.push(`<div class="mrow"><span class="mn">${i / 2 + 1}.</span>${cells[i]}${cells[i + 1] || '<span class="mv empty"></span>'}</div>`);
+      $('moves').innerHTML = rows.join('') || '<div class="muted">Chưa có nước nào.</div>';
+      movesScroll(at === 0);
+      return;
+    }
     for (let i = 0; i < S.hist.length; i += 2) {
       const cell = (j) => {
         const h = S.hist[j]; if (!h) return '<span class="mv empty"></span>';
@@ -1182,7 +1209,13 @@
     }
     const el = $('moves');
     el.innerHTML = rows.length ? rows.join('') : '<div class="muted">Chưa có nước nào.</div>';
-    el.scrollTop = el.scrollHeight;
+    if (S.view >= 0) movesScroll(); else el.scrollTop = el.scrollHeight;
+  }
+  // đưa nước đang xem vào tầm nhìn, chỉ cuộn trong khung (không cuộn cả trang)
+  function movesScroll(top) {
+    const el = $('moves'), on = el.querySelector('.on');
+    if (!on) { if (top) el.scrollTop = 0; return; }
+    el.scrollTop += on.getBoundingClientRect().top - el.getBoundingClientRect().top - (el.clientHeight - on.offsetHeight) / 2;
   }
 
   function renderPro() {
@@ -1225,6 +1258,12 @@
       $('status').className = 'status' + (st && st.status === 'playing' && S.state === 'user' && S.pos.inCheck(S.pos.side) ? ' alert' : '');
       return;
     }
+    if (S.mode === 'course' || S.mode === 'analysis') {
+      if (S.mode === 'course') t = !CS.line ? 'Học khai cuộc' : CS.drill ? (S.state === 'user' ? 'Luyện: đến lượt bạn (' + sideName(CS.side) + ')' : 'Đối phương đang đi…') : 'Nước ' + CS.ply + '/' + CS.moves.length;
+      else t = AN.setup ? 'Đang xếp thế cờ' : 'Phân tích · nước ' + AN.ply + '/' + AN.line.length;
+      $('status').textContent = t; $('status').className = 'status';
+      return;
+    }
     $('undoBtn').innerHTML = S.mode === 'puzzle' ? '↺ Làm lại bài' : S.mode === 'games' ? '◀ Lùi <kbd>←</kbd>' : '↶ Đi lại <kbd>U</kbd>';
     $('hintBtn').innerHTML = S.mode === 'games' ? 'Tiến ▶ <kbd>→</kbd>' : '<span>💡</span> Gợi ý <kbd>H</kbd>';
     if (S.mode === 'games') {
@@ -1263,7 +1302,7 @@
 
   function render() {
     renderOnline();
-    renderPieces(); renderOverlay(); renderCoach(); renderMoves(); renderStatus(); if (S.mode === 'play') renderEval(); renderPuzzle(); renderPro(); renderGames();
+    renderPieces(); renderOverlay(); renderCoach(); renderMoves(); renderStatus(); if (S.mode === 'play' || S.mode === 'analysis') renderEval(); renderPuzzle(); renderPro(); renderGames(); renderCourse(); renderAnalysis(); renderNav();
     // "Cầm quân" là bên cho ván mới; ván nhập/đánh tiếp/online có thể đang cầm bên khác
     $('level').value = S.level; $('side').value = store.get('side', RED);
     $('engInfo').textContent = REMOTE.used === true ? 'Máy chấm: Pikafish trên máy chủ (mạnh, cần mạng).' : REMOTE.used === false ? 'Máy chấm: engine trong trình duyệt (không kết nối được máy chủ Pikafish).' : '';
@@ -1428,12 +1467,15 @@
   function setMode(mode) {
     if (S.mode === mode) return;
     if (S.mode === 'online') olClose(); // ván online vẫn tiếp tục trên máy chủ; quay lại tab sẽ vào lại
+    autoStop(); clearTimeout(AN.timer); S.flip = false;
     S.tok++; engine.reset();
     S.mode = mode; document.body.dataset.mode = mode; store.set('mode', mode);
     S.view = -1; S.arrows = []; S.selected = -1; S.result = null;
     if (mode === 'puzzle') { S.userSide = RED; openCollection(store.get('pzCol', 'thuc-chien'), store.get('pzIdx', 0)); }
     else if (mode === 'games') gmEnter();
     else if (mode === 'online') olEnter();
+    else if (mode === 'course') csEnter();
+    else if (mode === 'analysis') anEnter();
     else { S.userSide = store.get('side', RED); if (!restore()) newGame(); }
   }
   function loadPuzzle(i) {
@@ -1800,6 +1842,478 @@
     return '<div class="confirm"><button class="btn primary" data-act="gm-next">Tiếp tục →</button></div>';
   }
 
+  // ---------- Thanh điều khiển dưới bàn cờ: xoay bàn, tua, tự phát ván ----------
+  // Mỗi chế độ có cách "đứng ở nước k" riêng: ván đại sư/học khai cuộc/phân tích dựng lại thế cờ, các chế độ khác xem lại qua S.view.
+  const NAV_MS = 1300, AUTO = { t: null };
+  const navLine = () => S.mode === 'games' || S.mode === 'course' || S.mode === 'analysis';
+  function navLen() { return S.mode === 'games' ? GM.moves.length : S.mode === 'course' ? CS.moves.length : S.mode === 'analysis' ? AN.line.length : S.hist.length; }
+  function navPos() { return S.mode === 'games' ? GM.ply : S.mode === 'course' ? CS.ply : S.mode === 'analysis' ? AN.ply : S.view >= 0 ? S.view : S.hist.length; }
+  function navOk() {
+    if (S.mode === 'games') return !!GM.game && !GM.guess;
+    if (S.mode === 'course') return !!CS.line && !CS.drill;
+    if (S.mode === 'analysis') return !AN.setup;
+    return S.hist.length > 0 && !['ai', 'confirm', 'analyze', 'demo'].includes(S.state);
+  }
+  function navGo(k) {
+    if (!navOk()) return;
+    k = Math.max(0, Math.min(navLen(), k));
+    if (S.mode === 'games') gmGoto(k);
+    else if (S.mode === 'course') csGoto(k);
+    else if (S.mode === 'analysis') anGoto(k);
+    else { S.view = k < S.hist.length ? k : -1; S.selected = -1; render(); }
+  }
+  function autoStop() { if (AUTO.t) { clearTimeout(AUTO.t); AUTO.t = null; renderNav(); } }
+  function autoPlay() {
+    if (AUTO.t) return autoStop();
+    if (!navOk() || !navLen()) return;
+    const mode = S.mode, len = navLen();
+    if (navPos() >= len) navGo(0);
+    let at = navPos();
+    const step = () => {
+      // người dùng đã tua, đi nước hoặc đổi tab: thôi phát
+      if (S.mode !== mode || !navOk() || navPos() !== at || navLen() !== len || at >= len) return autoStop();
+      navGo(++at);
+      AUTO.t = at < len ? setTimeout(step, NAV_MS) : null;
+      renderNav();
+    };
+    AUTO.t = setTimeout(step, 500); renderNav();
+  }
+  function renderNav() {
+    const ok = navOk(), at = navPos(), len = navLen();
+    $('navFirst').disabled = $('navPrev').disabled = !ok || at <= 0;
+    $('navNext').disabled = $('navLast').disabled = !ok || at >= len;
+    $('navPlay').disabled = !ok || !len;
+    $('navPlay').textContent = AUTO.t ? '⏸' : '▶';
+    $('navPlay').title = AUTO.t ? 'Dừng phát' : 'Tự phát ván';
+    $('navPlay').setAttribute('aria-label', $('navPlay').title);
+    $('navFlip').setAttribute('aria-pressed', S.flip);
+    // chỉ mở từ chế độ có ván/thế cờ của mình; không mở từ ván online đang chơi
+    $('navAnalyze').hidden = S.mode === 'online' || S.mode === 'analysis' || (S.mode === 'puzzle' && !PZ.cur) || (S.mode === 'course' && !CS.line);
+  }
+
+  // ---------- Học khai cuộc: chương → bài → biến, luyện thuộc và ôn lại theo lịch ----------
+  // Dữ liệu: tools/build-course.js (cây nước của ván giải đấu). Thẻ nhớ theo "mã biến:bên cầm quân".
+  const CS = { data: null, err: false, ch: null, ls: null, line: null, moves: [], ply: 0, drill: null, side: store.get('csSide', RED), cards: store.get('course', {}), notes: store.get('courseNote', {}) };
+  const csKey = (id, side) => id + ':' + (side === RED ? 'r' : 'b');
+  const csCard = (id) => CS.cards[csKey(id, CS.side)];
+  // thuộc = đi đúng trọn biến ít nhất hai lần ở hai kỳ ôn khác nhau
+  const csStatus = (id) => { const c = csCard(id); return !c ? 'new' : c.iv >= 3 ? 'known' : 'learn'; };
+  const CS_LABEL = { new: 'Chưa học', learn: 'Đang học', known: 'Đã thuộc' };
+  const csDue = (id, side) => { const c = CS.cards[csKey(id, side)]; return !!c && c.due <= Date.now(); };
+  const csFind = (id) => { for (const ch of CS.data.chapters) for (const ls of ch.lessons) { const line = ls.lines.find((x) => x.id === id); if (line) return { ch, ls, line }; } return null; };
+  function csDueList() {
+    const out = [];
+    for (const k of Object.keys(CS.cards)) { const [id, s] = k.split(':'), side = s === 'r' ? RED : BLACK; if (csDue(id, side) && csFind(id)) out.push({ id, side, due: CS.cards[k].due }); }
+    return out.sort((a, b) => a.due - b.due);
+  }
+  async function csEnter() {
+    S.state = 'cview'; S.hist = []; S.pos = Pos.start(); S.userSide = CS.side; CS.drill = null;
+    if (!CS.data) {
+      S.coach = { title: 'Đang tải giáo trình…', cls: null, lines: [], busy: true }; render();
+      try { const r = await fetch('data/course.json?v=1'); if (!r.ok) throw new Error(r.status); CS.data = await r.json(); }
+      catch (e) { if (S.mode === 'course') { S.coach = { title: 'Không tải được giáo trình', cls: null, lines: ['Hãy kiểm tra mạng rồi mở lại tab này.'] }; render(); } return; }
+      if (S.mode !== 'course') return;
+    }
+    const last = csFind(store.get('csLine', '')) || { ch: CS.data.chapters[0], ls: CS.data.chapters[0].lessons[0], line: CS.data.chapters[0].lessons[0].lines[0] };
+    csOpen(last);
+  }
+  function csOpen({ ch, ls, line }) {
+    CS.ch = ch; CS.ls = ls; CS.line = line; CS.drill = null; store.set('csLine', line.id);
+    CS.moves = []; for (let k = 0; k < line.m.length; k += 4) CS.moves.push(decodeM(line.m.substr(k, 4)));
+    const p = Pos.start(); CS.names = CS.moves.map((m) => { const n = p.moveName(m); p.make(m); return n; });
+    const el = $('csNote'); el.value = CS.notes[line.id] || '';
+    S.userSide = CS.side;
+    csGoto(0);
+  }
+  function csSet(ply) {
+    S.tok++;
+    CS.ply = ply;
+    const p = Pos.start(); S.hist = [];
+    for (let k = 0; k < ply; k++) { S.hist.push({ m: CS.moves[k], name: CS.names[k], by: 'ai', before: p.clone() }); p.make(CS.moves[k]); }
+    S.pos = p; S.view = -1; S.selected = -1; S.arrows = [];
+  }
+  const csTitle = () => 'Biến ' + (CS.ls.lines.indexOf(CS.line) + 1) + ' · ' + CS.ls.title;
+  function csStat(pos, m) {
+    const pm = proMoves(pos), x = pm && pm.find((y) => y.m === m);
+    return x ? pct(x.share) + ' ván đại sư (' + x.n.toLocaleString('vi') + ' ván), bên đi thắng ' + pct(x.w / x.n) + ', hòa ' + pct(x.d / x.n) : '';
+  }
+  function csGoto(ply) {
+    csSet(ply); S.state = 'cview';
+    const lines = [];
+    if (!ply) {
+      const c = csCard(CS.line.id);
+      lines.push(CS.moves.length + ' nửa nước, lấy từ ván giải đấu. Bấm ▶ để xem lần lượt từng nước, rồi "Luyện từ đầu" để tự đi lại theo trí nhớ.');
+      if (c) lines.push('Đã luyện ' + c.reps + ' lần · ' + CS_LABEL[csStatus(CS.line.id)] + ' · ' + fmtDue(c) + '.');
+    } else {
+      const h = S.hist[ply - 1], st = csStat(h.before, h.m);
+      if (st) lines.push(st + '.');
+      lines.push(...explain(h.before, h.m).map((x) => '• ' + x));
+      if (ply === CS.moves.length) lines.push('Hết biến. Từ đây ván cờ rẽ nhiều hướng: bấm "🔍 Phân tích" để tự tìm hiểu tiếp.');
+    }
+    S.coach = { title: ply ? (ply % 2 ? 'Đỏ' : 'Đen') + ': ' + CS.names[ply - 1] : csTitle(), cls: null, lines };
+    render();
+  }
+  function csStart(from) {
+    autoStop();
+    // còn nước nào của bên mình từ đây không
+    if (!CS.moves.some((_, k) => k >= from && (k % 2 ? BLACK : RED) === CS.side)) from = 0;
+    CS.drill = { from, ok: 0, tot: 0, fails: 0, errs: 0, hinted: false };
+    S.userSide = CS.side; csSet(from);
+    S.coach = { title: 'Luyện: ' + csTitle(), cls: null, lines: ['Bạn cầm ' + sideName(CS.side) + '. Hãy đi đúng các nước của biến này.'].concat(from ? ['Luyện từ giữa biến để làm quen: lần này không tính vào lịch ôn.'] : []) };
+    csStep();
+  }
+  async function csStep() {
+    if (CS.ply >= CS.moves.length) return csFinish();
+    if (S.pos.side === CS.side) { S.state = 'user'; CS.drill.fails = 0; render(); return; }
+    S.state = 'ai'; render();
+    const tok = S.tok; await sleep(500); if (tok !== S.tok || S.mode !== 'course' || !CS.drill) return;
+    const k = CS.ply; csSet(k + 1);
+    if (S.coach) S.coach.lines = S.coach.lines.slice(0, 3).concat((k % 2 ? 'Đen' : 'Đỏ') + ' đáp: ' + CS.names[k] + '.');
+    csStep();
+  }
+  function onCourseMove(m) {
+    const d = CS.drill, want = CS.moves[CS.ply], name = S.pos.moveName(m);
+    if (m === want) {
+      const st = csStat(S.pos, m), clean = d.fails === 0;
+      d.tot++; if (clean) d.ok++;
+      csSet(CS.ply + 1);
+      S.coach = { title: '✓ ' + name, cls: clean ? 'best' : 'good', lines: st ? [st + '.'] : [] };
+      return csStep();
+    }
+    const alt = drillAccept(proMoves(S.pos) || [], m);
+    S.selected = -1;
+    if (alt) { // nước đúng sách nhưng thuộc biến khác: không tính lỗi
+      S.arrows = [{ m, kind: 'alt' }];
+      S.coach = { title: name + ': đúng sách, nhưng thuộc biến khác', cls: 'book', lines: [csStat(S.pos, m) + '.', 'Biến đang luyện đi nước khác. Hãy thử lại (không tính lỗi).'] };
+    } else {
+      d.fails++; d.errs++;
+      S.arrows = d.fails >= 2 ? [{ m: want, kind: 'best' }] : [{ m, kind: 'bad' }];
+      S.coach = { title: '✗ ' + name + ': chưa đúng', cls: 'mistake', lines: [d.fails >= 2 ? 'Nước của biến này: ' + CS.names[CS.ply] + ' (mũi tên xanh).' : 'Hãy thử lại. Bấm "Gợi ý" nếu chưa nhớ.'] };
+      sfx('fail');
+    }
+    render();
+  }
+  function csHint() {
+    if (!CS.drill || S.state !== 'user') return;
+    const want = CS.moves[CS.ply];
+    CS.drill.hinted = true; CS.drill.fails = Math.max(1, CS.drill.fails);
+    S.arrows = [{ m: want, kind: 'best' }];
+    S.coach = { title: '💡 ' + CS.names[CS.ply], cls: null, lines: explain(S.pos, want).map((x) => '• ' + x) };
+    render();
+  }
+  function csFinish() {
+    const d = CS.drill, perfect = !d.errs && !d.hinted; CS.drill = null;
+    const lines = ['Đi đúng ngay lần đầu ' + d.ok + '/' + d.tot + ' nước.'];
+    if (!d.from) {
+      const k = csKey(CS.line.id, CS.side), c = CS.cards[k] || (CS.cards[k] = { iv: 0, due: 0, reps: 0, lapses: 0 });
+      c.reps++; c.last = Date.now();
+      if (!perfect) { c.iv = 0; c.lapses++; c.due = Date.now(); }
+      else if (c.due <= Date.now()) { c.iv = c.iv ? Math.min(120, Math.round(c.iv * 2.5)) : 1; c.due = Date.now() + c.iv * DAY; } // luyện trước hạn không đẩy lịch xa thêm
+      store.set('course', CS.cards);
+      lines.push(perfect ? 'Trọn biến không lỗi. ' + CS_LABEL[csStatus(CS.line.id)] + ' · ' + fmtDue(c) + '.' : 'Còn lỗi hoặc phải xem gợi ý nên biến này vẫn nằm trong danh sách cần ôn.');
+      if (perfect && c.iv < 3) lines.push('Đi đúng thêm một lần vào kỳ ôn tới thì được tính là đã thuộc.');
+    }
+    S.state = 'cview';
+    S.coach = { title: perfect ? '🏁 Thuộc bài!' : '🏁 Hết biến', cls: perfect ? 'best' : 'inacc', lines, csDone: true };
+    sfx(perfect ? 'win' : 'end', 300); render();
+  }
+  function csNext(step) {
+    const all = CS.data.chapters.flatMap((ch) => ch.lessons.flatMap((ls) => ls.lines.map((line) => ({ ch, ls, line }))));
+    const i = all.findIndex((x) => x.line === CS.line);
+    csOpen(all[(i + step + all.length) % all.length]);
+  }
+  function csReviewDue() {
+    const due = csDueList(); if (!due.length) return;
+    // vừa sai biến nào thì để biến đó xuống cuối, ôn biến khác trước
+    const pick = due.find((x) => x.id !== CS.line.id || x.side !== CS.side) || due[0];
+    CS.side = pick.side; store.set('csSide', CS.side);
+    csOpen(csFind(pick.id)); csStart(0);
+  }
+  function csButtons() {
+    if (S.mode !== 'course' || !CS.line) return '';
+    if (CS.drill) return `<div class="confirm"><button class="btn primary" data-act="cs-hint"${S.state === 'user' ? '' : ' disabled'}>💡 Gợi ý</button><button class="btn" data-act="cs-stop">Dừng luyện</button></div>`;
+    if (!S.coach || !S.coach.csDone) return '';
+    const n = csDueList().length;
+    return '<div class="confirm"><button class="btn primary" data-act="cs-start">Luyện lại</button><button class="btn" data-act="cs-next">Biến tiếp theo →</button>' + (n ? `<button class="btn" data-act="cs-due">Ôn ${n} biến đến hạn</button>` : '') + '</div>';
+  }
+  function setHtml(el, html) { if (el.dataset.sig !== html) { el.innerHTML = html; el.dataset.sig = html; } }
+  function renderCourse() {
+    if (S.mode !== 'course' || !CS.line) return;
+    const lines = CS.ch.lessons.flatMap((l) => l.lines), known = lines.filter((l) => csStatus(l.id) === 'known').length, learn = lines.filter((l) => csStatus(l.id) === 'learn').length;
+    $('csProgress').textContent = 'Đã thuộc ' + known + '/' + lines.length;
+    setHtml($('csCh'), CS.data.chapters.map((c, i) => `<option value="${i}"${c === CS.ch ? ' selected' : ''}>${i + 1}. ${esc(c.title)}</option>`).join(''));
+    setHtml($('csLs'), CS.ch.lessons.map((l, i) => `<option value="${i}"${l === CS.ls ? ' selected' : ''}>Bài ${i + 1}: ${esc(l.title)} (${l.lines.length})</option>`).join(''));
+    setHtml($('csBar'), `<i class="k" style="width:${known / lines.length * 100}%"></i><i class="l" style="width:${learn / lines.length * 100}%"></i>`);
+    // tên biến: nước đầu tiên khác với biến 1
+    const base = CS.ls.lines[0].m;
+    setHtml($('csLines'), CS.ls.lines.map((l, i) => {
+      let k = 0; while (i && base.substr(k, 4) === l.m.substr(k, 4)) k += 4;
+      let sub = 'Biến chính';
+      if (i) { const p = Pos.start(); for (let j = 0; j < k; j += 4) p.make(decodeM(l.m.substr(j, 4))); sub = k < l.m.length ? 'Nước ' + (k / 8 + 1 | 0) + ', ' + ((k / 4) % 2 ? 'Đen' : 'Đỏ') + ': ' + p.moveName(decodeM(l.m.substr(k, 4))) : 'Dừng sớm hơn'; }
+      const st = csStatus(l.id), due = csDue(l.id, CS.side);
+      return `<button class="csline s-${st}${l === CS.line ? ' on' : ''}" data-act="cs-line" data-i="${i}"><i class="dot"></i><span><b>Biến ${i + 1}</b> ${esc(sub)}</span><em>${due ? 'Cần ôn' : CS_LABEL[st]}</em></button>`;
+    }).join(''));
+    document.querySelectorAll('[data-act="cs-side"]').forEach((b) => { const on = +b.dataset.side === CS.side; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+    const n = csDueList().length;
+    $('csDueBtn').hidden = !n; $('csDueBtn').textContent = '🔁 Ôn ' + n + ' biến đến hạn';
+    $('csFrom').disabled = !!CS.drill || CS.ply === 0 || CS.ply >= CS.moves.length;
+  }
+
+  // ---------- Phòng phân tích: đi tự do hai bên, xếp thế cờ, máy đưa ra vài phương án ----------
+  // Cây nước: nút { m, kids, sel }; sel = nhánh đang xem. AN.line là đường đang xem từ gốc tới cuối nhánh.
+  const AN = { fen: null, root: null, line: [], ply: 0, on: store.get('anOn', true), ms: store.get('anMs', 1000), res: null, cache: new Map(), setup: null, timer: null };
+  const AN_MAX = 600, AN_KEY = () => S.pos.toFen() + '|' + AN.ms;
+  const anNode = (m) => ({ m, kids: [], sel: 0 });
+  const anStart = () => (AN.fen ? Pos.fromFen(AN.fen) : Pos.start());
+  function anLine() { AN.line = []; let n = AN.root; while (n.kids.length) { n = n.kids[n.sel] || n.kids[0]; AN.line.push(n); } }
+  const anAt = () => (AN.ply ? AN.line[AN.ply - 1] : AN.root);
+  const anPack = (n) => [n.m, n.sel, n.kids.map(anPack)];
+  function anUnpack(a, pos) {
+    const n = anNode(a[0]);
+    for (const k of a[2]) { if (!pos.isLegal(k[0])) throw new Error('bad'); const p = pos.clone(); p.make(k[0]); n.kids.push(anUnpack(k, p)); }
+    n.sel = a[1] < n.kids.length ? a[1] : 0;
+    return n;
+  }
+  function anSave() { store.set('analysis', { fen: AN.fen, tree: anPack(AN.root), ply: AN.ply }); }
+  function anLoad(fen, moves, ply) {
+    AN.fen = fen; AN.root = anNode(0); let n = AN.root;
+    for (const m of moves) { const k = anNode(m); n.kids.push(k); n = k; }
+    AN.setup = null; anLine(); AN.ply = ply;
+  }
+  function anEnter() {
+    S.userSide = RED; AN.setup = null;
+    if (AN.pending) { const p = AN.pending; AN.pending = null; anLoad(p.fen, p.moves, p.ply); }
+    else if (!AN.root) {
+      const g = store.get('analysis', null);
+      try {
+        if (g && g.fen && Notation.checkSetup(g.fen)) throw new Error('bad');
+        AN.fen = (g && g.fen) || null; AN.root = g ? anUnpack(g.tree, anStart()) : anNode(0); anLine(); AN.ply = Math.max(0, Math.min(AN.line.length, (g && g.ply) | 0));
+      } catch (e) { anLoad(null, [], 0); }
+    }
+    anGoto(AN.ply);
+  }
+  // mở phòng phân tích từ ván/thế cờ đang xem ở chế độ khác
+  function anOpenHere() {
+    let fen = null, moves = S.hist.map((h) => h.m), ply = navLine() ? S.hist.length : navPos();
+    if (S.mode === 'games') { fen = GM.game.fen ? GM.start.toFen() : null; if (!GM.guess) moves = GM.moves.slice(); }
+    else if (S.mode === 'course') { if (!CS.drill) moves = CS.moves.slice(); }
+    else if (S.mode === 'puzzle') fen = PZ.cur.fen;
+    else fen = S.startFen;
+    if (AN.root ? AN.root.kids.length : (store.get('analysis', null) || { tree: [0, 0, []] }).tree[2].length) { if (!confirm('Thay ván đang có trong phòng phân tích bằng thế cờ này?')) return; }
+    const flip = flipped();
+    AN.pending = { fen, moves, ply }; setMode('analysis');
+    if (flip !== flipped()) { S.flip = !S.flip; render(); }
+  }
+  function anGoto(ply) {
+    S.tok++; AN.ply = Math.max(0, Math.min(AN.line.length, ply));
+    const p = anStart(); S.hist = [];
+    for (let k = 0; k < AN.ply; k++) { const m = AN.line[k].m; S.hist.push({ m, name: p.moveName(m), by: 'ai', before: p.clone() }); p.make(m); }
+    S.pos = p; S.view = -1; S.selected = -1; S.arrows = []; S.state = 'user'; AN.res = null;
+    anSave(); anShow(); anRun();
+  }
+  function anMove(m) {
+    if (AN.ply >= AN_MAX) return;
+    const n = anAt(); let i = n.kids.findIndex((k) => k.m === m);
+    if (i < 0) { n.kids.push(anNode(m)); i = n.kids.length - 1; }
+    n.sel = i; anLine(); anGoto(AN.ply + 1);
+  }
+  function anShow() {
+    const lines = [], over = !S.pos.legalMoves().length;
+    if (over) lines.push(sideName(-S.pos.side) + ' thắng.');
+    else if (S.pos.repCount() >= 3) lines.push('Thế cờ này đã lặp lại 3 lần.');
+    if (AN.ply) { const h = S.hist[AN.ply - 1]; lines.push('Vừa đi: ' + h.name + '.', ...explain(h.before, h.m).map((x) => '• ' + x)); }
+    else lines.push('Đi quân cho cả hai bên trên bàn cờ. Đi nước khác ở giữa ván sẽ tạo nhánh mới, nhánh cũ vẫn được giữ.');
+    S.coach = { title: over ? (S.pos.inCheck(S.pos.side) ? 'Chiếu bí' : 'Hết nước đi') : (S.pos.inCheck(S.pos.side) ? 'Chiếu tướng! ' : '') + 'Đến lượt ' + sideName(S.pos.side), cls: null, lines };
+    render();
+  }
+  function anRun() {
+    clearTimeout(AN.timer);
+    if (!AN.on || AN.setup || !S.pos.legalMoves().length) return;
+    const key = AN_KEY(), hit = AN.cache.get(key);
+    if (hit) return anResult(hit);
+    const tok = S.tok;
+    // chờ một nhịp: tua nhanh qua nhiều nước thì không gửi yêu cầu cho từng nước
+    AN.timer = setTimeout(async () => {
+      if (tok !== S.tok || S.mode !== 'analysis') return;
+      engine.reset();
+      const r = await engine.analyse(S.pos.clone(), { timeMs: AN.ms, multipv: 3 });
+      if (tok !== S.tok || S.mode !== 'analysis' || !r || !AN.on) return;
+      const res = { multi: r.multi.slice(0, 3), depth: r.depth, remote: !!r.remote };
+      AN.cache.set(key, res); if (AN.cache.size > 400) AN.cache.delete(AN.cache.keys().next().value);
+      anResult(res);
+    }, 220);
+  }
+  function anResult(res) {
+    AN.res = res;
+    S.arrows = res.multi.map((x, i) => ({ m: x.move, kind: i ? 'alt' : 'best' }));
+    render();
+  }
+  function anScore(s) { // theo phía Đỏ
+    const r = s * S.pos.side;
+    if (Math.abs(r) > MATE - 500) return (r > 0 ? 'Đỏ' : 'Đen') + ' sát sau ' + Math.ceil((MATE - Math.abs(r)) / 2);
+    return (r > 0 ? '+' : r < 0 ? '−' : '') + (Math.abs(r) / 100).toFixed(1);
+  }
+  function anExport() {
+    const p = anStart(), out = ['Kỳ phổ từ phòng phân tích (' + new Date().toLocaleDateString('vi') + ')'];
+    if (AN.fen) out.push(AN.fen);
+    let row = '', no = 1;
+    AN.line.forEach((n, i) => {
+      const red = p.side === RED;
+      if (red || !i) row = no + '. ' + (red ? '' : '... ');
+      row += p.moveName(n.m) + '   '; p.make(n.m);
+      if (!red || i === AN.line.length - 1) { out.push(row.trim()); no++; }
+    });
+    return out.join('\n') + '\n';
+  }
+  function saveFile(name, text, type) {
+    const a = document.createElement('a'), url = URL.createObjectURL(new Blob([text], { type }));
+    a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  const today = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+
+  // xếp thế cờ: tool = quân đang cầm (0 = tẩy, null = nhấc quân trên bàn)
+  function suBegin() {
+    autoStop(); S.tok++; engine.reset(); clearTimeout(AN.timer);
+    AN.setup = { b: S.pos.b.slice(), side: S.pos.side, tool: null, from: -1 }; S.arrows = []; S.selected = -1; suShow();
+  }
+  function suPos() { const p = new Pos(); p.b.set(AN.setup.b); p.side = AN.setup.side; return p; }
+  function suClick(sq) {
+    const u = AN.setup;
+    if (u.tool === null) {
+      if (u.from >= 0) { if (sq !== u.from) { u.b[sq] = u.b[u.from]; u.b[u.from] = 0; } u.from = -1; }
+      else if (u.b[sq]) u.from = sq;
+    } else {
+      // mỗi bên chỉ có một Tướng: đặt chỗ mới thì bỏ chỗ cũ
+      if (absT(u.tool) === K) for (let i = 0; i < 90; i++) if (u.b[i] === u.tool) u.b[i] = 0;
+      u.b[sq] = u.b[sq] === u.tool ? 0 : u.tool;
+    }
+    suShow();
+  }
+  function suShow() {
+    const u = AN.setup, err = Notation.checkSetup(suPos().toFen());
+    u.err = err;
+    S.selected = u.from;
+    S.coach = { title: 'Xếp thế cờ', cls: err ? 'mistake' : null, lines: [err || 'Thế cờ hợp lệ. Bấm "Xong" để phân tích.', 'Chọn quân trong bảng rồi bấm lên bàn cờ để đặt. Không chọn quân nào: bấm một quân trên bàn rồi bấm chỗ mới để dời.'] };
+    render();
+  }
+  function suAct(a, t) {
+    const u = AN.setup; if (!u) return;
+    if (a === 'tool') { const v = +t.dataset.p; u.tool = u.tool === v ? null : v; u.from = -1; }
+    else if (a === 'side') u.side = -u.side;
+    else if (a === 'empty') { u.b.fill(0); u.b[85] = K; u.b[3] = -K; u.from = -1; }
+    else if (a === 'start') { u.b.set(Pos.start().b); u.side = RED; u.from = -1; }
+    else if (a === 'cancel') { AN.setup = null; anGoto(AN.ply); return; }
+    else if (a === 'done') {
+      const fen = suPos().toFen(); if (Notation.checkSetup(fen)) return;
+      if (AN.root.kids.length && !confirm('Bỏ các nước đang có để phân tích thế cờ mới?')) return;
+      anLoad(fen === Pos.start().toFen() ? null : fen, [], 0); anGoto(0); return;
+    }
+    suShow();
+  }
+  function anAct(a, t) {
+    if (a.startsWith('su-')) return suAct(a.slice(3), t);
+    if (a === 'setup') return suBegin();
+    if (AN.setup) return;
+    if (a === 'on') { AN.on = !AN.on; store.set('anOn', AN.on); if (!AN.on) engine.reset(); anGoto(AN.ply); }
+    else if (a === 'pv') { const m = +t.dataset.m; if (S.pos.isLegal(m)) anMove(m); }
+    else if (a === 'branch') { anAt().sel = +t.dataset.i; anLine(); anGoto(AN.ply + 1); }
+    else if (a === 'cut') {
+      if (!AN.ply) return;
+      const cur = AN.line[AN.ply - 1], par = AN.ply > 1 ? AN.line[AN.ply - 2] : AN.root;
+      if (cur.kids.length && !confirm('Xoá nước này và mọi nước sau nó?')) return;
+      par.kids = par.kids.filter((k) => k !== cur); par.sel = 0; anLine(); anGoto(AN.ply - 1);
+    }
+    else if (a === 'new') { if (AN.root.kids.length && !confirm('Bỏ các nước đang có để bắt đầu lại?')) return; anLoad(null, [], 0); anGoto(0); }
+    else if (a === 'save') saveFile('ky-pho-' + today() + '.txt', anExport(), 'text/plain;charset=utf-8');
+    else if (a === 'fen') { const f = S.pos.toFen(); navigator.clipboard.writeText(f).then(() => { $('anErr').textContent = 'Đã chép FEN.'; }, () => { $('anText').value = f; }); }
+    else if (a === 'import') {
+      const r = Notation.parse($('anText').value), err = r.err || (r.fen && Notation.checkSetup(r.fen));
+      $('anErr').textContent = err || r.warn || '';
+      if (err || (AN.root.kids.length && !confirm('Thay ván đang có bằng nội dung vừa dán?'))) return;
+      $('anText').value = ''; anLoad(r.fen, r.moves, r.moves.length); anGoto(AN.ply);
+    }
+    else if (a === 'play') {
+      if (!S.pos.legalMoves().length) { $('anErr').textContent = 'Ván đã kết thúc ở thế này.'; return; }
+      const g = store.get('game', null);
+      if (g && g.moves && g.moves.length > 2 && !confirm('Bỏ ván đang chơi với máy để đánh tiếp từ thế này?')) return;
+      playFrom({ fen: AN.fen, moves: S.hist.map((h) => h.m), side: S.pos.side, title: 'Từ phòng phân tích', lines: ['Bạn cầm ' + sideName(S.pos.side) + ' và đi trước. Máy đánh theo cấp độ đã chọn.'] });
+    }
+  }
+  function renderAnalysis() {
+    if (S.mode !== 'analysis' || !AN.root) return;
+    const u = AN.setup;
+    $('anMain').hidden = !!u; $('anSetup').hidden = !u;
+    if (u) {
+      const pc = (v) => `<button class="spc${v > 0 ? ' red' : ' black'}${u.tool === v ? ' on' : ''}" data-act="an-su-tool" data-p="${v}" aria-pressed="${u.tool === v}" title="${nameOf(v)} ${sideName(sgn(v))}">${S.opt.han ? HAN[absT(v)][v > 0 ? 0 : 1] : VIET[absT(v)]}</button>`;
+      setHtml($('suTools'), [1, -1].map((s) => '<div>' + [K, A, B, N, R, C, P].map((t) => pc(t * s)).join('') + '</div>').join('') + `<button class="btn${u.tool === 0 ? ' primary' : ''}" data-act="an-su-tool" data-p="0" aria-pressed="${u.tool === 0}">Tẩy quân</button>`);
+      $('suSide').textContent = sideName(u.side) + ' đi trước ⇄'; $('suDone').disabled = !!u.err;
+      return;
+    }
+    $('anOn').textContent = AN.on ? 'Máy: bật' : 'Máy: tắt'; $('anOn').classList.toggle('primary', AN.on); $('anOn').setAttribute('aria-pressed', AN.on);
+    $('anMs').value = AN.ms;
+    let h = '';
+    if (!S.pos.legalMoves().length) h = '<p class="muted small">Ván đã kết thúc ở thế này.</p>';
+    else if (!AN.on) h = '<p class="muted small">Bật máy để xem các phương án.</p>';
+    else if (!AN.res) h = '<div class="dots"><span></span><span></span><span></span></div>';
+    else {
+      h = AN.res.multi.map((x) => {
+        const p = S.pos.clone(), names = [];
+        for (const m of x.pv.slice(0, 6)) { if (!p.isLegal(m)) break; names.push(p.moveName(m)); p.make(m); }
+        return `<button class="anpv" data-act="an-pv" data-m="${x.move}" title="Bấm để đi nước này"><b>${anScore(x.score)}</b><span><strong>${esc(names[0] || '')}</strong>${names.length > 1 ? ' → ' : ''}${esc(names.slice(1).join(' · '))}</span></button>`;
+      }).join('') + `<p class="muted small">${AN.res.remote ? 'Pikafish' : 'Engine trong trình duyệt'} · độ sâu ${AN.res.depth || '?'} · điểm dương: Đỏ hơn, âm: Đen hơn (đơn vị: Tốt).</p>`;
+    }
+    setHtml($('anPv'), h);
+    const n = anAt();
+    setHtml($('anBranch'), n.kids.length > 1 ? '<span class="muted small">Các nhánh từ thế này:</span>' + n.kids.map((k, i) => `<button class="tag${i === n.sel ? ' on' : ''}" data-act="an-branch" data-i="${i}">${esc(S.pos.moveName(k.m))}</button>`).join('') : '');
+    $('anCut').disabled = !AN.ply;
+  }
+
+  // ---------- Sao lưu / khôi phục tiến độ (file JSON) ----------
+  // Không đưa mã bí mật và phòng chơi online vào file. Khi đọc lại, mỗi khóa phải đúng kiểu, thứ không nhận ra bị bỏ qua.
+  const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+  const num = Number.isFinite, str = (v) => typeof v === 'string', bool = (v) => typeof v === 'boolean', side = (v) => v === RED || v === BLACK;
+  const every = (o, f) => isObj(o) && Object.values(o).every(f);
+  const okReview = (c) => isObj(c) && str(c.fen) && !Notation.checkFen(c.fen) && num(c.best) && Pos.fromFen(c.fen).isLegal(c.best) && num(c.played) && str(c.bestName) && str(c.playedName) && [c.loss, c.iv, c.due, c.reps, c.lapses, c.added].every(num);
+  const BACKUP = {
+    side, csSide: side, level: (v) => [1, 2, 3, 4, 5].includes(v), opt: (v) => every(v, bool), gmKey: bool, anOn: bool, anMs: (v) => [500, 1000, 2000].includes(v),
+    mode: (v) => MODES.includes(v) && v !== 'online', pzCol: str, gmCol: str, csLine: str, pzIdx: num, gmGame: num,
+    solved: (v) => Array.isArray(v) && v.every((x) => str(x) || num(x)), solvedFen: (v) => Array.isArray(v) && v.every(str),
+    review: (v) => Array.isArray(v) && v.length <= REV_MAX && v.every(okReview),
+    themeStat: (v) => every(v, (x) => Array.isArray(x) && x.length === 2 && x.every(num)),
+    course: (v) => every(v, (c) => isObj(c) && [c.iv, c.due, c.reps, c.lapses].every(num)), courseNote: (v) => every(v, str),
+    game: (v) => isObj(v) && side(v.side) && Array.isArray(v.moves) && v.moves.every((m) => isObj(m) && num(m.m) && (m.cls == null || m.cls in CLS) && (m.coach == null || (str(m.coach.title) && Array.isArray(m.coach.lines) && m.coach.lines.every(str)))),
+    analysis: (v) => isObj(v) && Array.isArray(v.tree),
+  };
+  function backup() {
+    const data = {};
+    for (const k of Object.keys(BACKUP)) { const v = store.get(k, null); if (v !== null) data[k] = v; }
+    saveFile('co-tuong-tien-do-' + today() + '.json', JSON.stringify({ app: 'cotuong', version: 1, saved: new Date().toISOString(), data }), 'application/json');
+    $('bkMsg').textContent = 'Đã tạo file sao lưu. Hãy giữ file này để khôi phục trên máy khác.';
+  }
+  async function restoreBackup(file) {
+    const msg = (t) => { $('bkMsg').textContent = t; };
+    let d;
+    try { if (file.size > 5e6) throw new Error('big'); d = JSON.parse(await file.text()); } catch (e) { return msg('Không đọc được file này.'); }
+    if (!isObj(d) || d.app !== 'cotuong' || !isObj(d.data)) return msg('Đây không phải file sao lưu của trang này.');
+    const good = [], bad = [];
+    for (const [k, v] of Object.entries(d.data)) {
+      let ok = false; try { ok = Object.hasOwn(BACKUP, k) && BACKUP[k](v); } catch (e) { /* sai kiểu */ }
+      (ok ? good : bad).push(k);
+    }
+    if (!good.length) return msg('File không có dữ liệu dùng được.');
+    const n = (k) => (good.includes(k) ? (Array.isArray(d.data[k]) ? d.data[k] : Object.keys(d.data[k])).length : 0);
+    if (!confirm('Khôi phục bản sao lưu' + (str(d.saved) ? ' ngày ' + new Date(d.saved).toLocaleDateString('vi') : '') + '?\n' + n('solved') + ' bài đã giải, ' + n('review') + ' thẻ ôn lỗi, ' + n('course') + ' biến khai cuộc.' + (bad.length ? '\nBỏ qua phần hỏng: ' + bad.join(', ') + '.' : '') + '\nTiến độ hiện tại trên máy này sẽ bị thay thế.')) return msg('Đã huỷ, tiến độ giữ nguyên.');
+    const old = good.map((k) => ['cotuong.' + k, localStorage.getItem('cotuong.' + k)]);
+    try { for (const k of good) localStorage.setItem('cotuong.' + k, JSON.stringify(d.data[k])); }
+    catch (e) { // hết chỗ lưu: trả lại như cũ
+      for (const [k] of old) localStorage.removeItem(k);
+      for (const [k, v] of old) if (v !== null) localStorage.setItem(k, v);
+      return msg('Trình duyệt không đủ chỗ lưu. Tiến độ cũ được giữ nguyên.');
+    }
+    location.reload();
+  }
+
   // ---------- Sự kiện ----------
   function sqFromEvent(e) {
     const rect = boardEl.getBoundingClientRect();
@@ -1811,14 +2325,15 @@
   }
   boardEl.addEventListener('click', (e) => {
     if (S.view >= 0) { S.view = -1; render(); return; }
+    if (S.mode === 'analysis' && AN.setup) { const sq = sqFromEvent(e); if (sq >= 0) suClick(sq); return; }
     if (S.state !== 'user') return;
     const sq = sqFromEvent(e); if (sq < 0) return;
     const p = S.pos.b[sq];
     if (S.selected >= 0) {
       const m = S.selected | (sq << 7);
-      if (S.pos.isLegal(m)) { if (S.mode === 'puzzle') onPuzzleMove(m); else if (S.mode === 'games') onGuessMove(m); else if (S.mode === 'online') olMove(m); else if (S.drill) onDrillMove(m); else onUserMove(m); return; }
+      if (S.pos.isLegal(m)) { if (S.mode === 'puzzle') onPuzzleMove(m); else if (S.mode === 'games') onGuessMove(m); else if (S.mode === 'online') olMove(m); else if (S.mode === 'course') onCourseMove(m); else if (S.mode === 'analysis') anMove(m); else if (S.drill) onDrillMove(m); else onUserMove(m); return; }
     }
-    if (p && sgn(p) === S.userSide) { S.selected = sq === S.selected ? -1 : sq; if (S.selected >= 0) sfx('select'); }
+    if (p && sgn(p) === mySide()) { S.selected = sq === S.selected ? -1 : sq; if (S.selected >= 0) sfx('select'); }
     else S.selected = -1;
     renderPieces(); renderOverlay();
   });
@@ -1826,6 +2341,7 @@
     const t = e.target.closest('[data-act],[data-view],[data-pz],[data-mode],[data-pro],[data-gm],[data-theme]');
     if (!t) return;
     if (t.dataset.theme != null) { practiceTheme(t.dataset.theme); return; }
+    if (t.dataset.view != null && (S.mode === 'course' || S.mode === 'analysis')) { autoStop(); navGo(+t.dataset.view + 1); return; }
     if (t.dataset.view != null && S.mode === 'online') { const i = +t.dataset.view; S.view = S.view === i ? -1 : i; render(); return; }
     if (t.dataset.view != null && S.mode === 'games') { if (S.state !== 'ai') { GM.guess = false; S.userSide = RED; gmGoto(+t.dataset.view + 1); } return; }
     if (t.dataset.gm != null) { gmLoad(+t.dataset.gm); return; }
@@ -1838,7 +2354,26 @@
     if (t.dataset.pro != null) { const m = +t.dataset.pro; S.arrows = S.arrows.length === 1 && S.arrows[0].m === m ? [] : [{ m, kind: 'alt' }]; renderOverlay(); return; }
     if (t.dataset.mode) { setMode(t.dataset.mode); return; }
     const a = t.dataset.act;
-    if (a === 'pz-retry') retryPuzzle();
+    if (a && a.startsWith('nav-')) {
+      if (a === 'nav-flip') { S.flip = !S.flip; render(); }
+      else if (a === 'nav-play') autoPlay();
+      else if (a === 'nav-analyze') anOpenHere();
+      else { autoStop(); navGo(a === 'nav-first' ? 0 : a === 'nav-last' ? navLen() : navPos() + (a === 'nav-next' ? 1 : -1)); }
+    }
+    else if (a && a.startsWith('an-')) anAct(a.slice(3), t);
+    else if (a === 'bk-save') backup();
+    else if (a === 'bk-load') $('bkFile').click();
+    else if (a && a.startsWith('cs-') && CS.line) {
+      if (a === 'cs-line') csOpen({ ch: CS.ch, ls: CS.ls, line: CS.ls.lines[+t.dataset.i] });
+      else if (a === 'cs-side') { CS.side = +t.dataset.side; store.set('csSide', CS.side); S.userSide = CS.side; CS.drill = null; csGoto(CS.ply); }
+      else if (a === 'cs-start') csStart(0);
+      else if (a === 'cs-from') csStart(CS.ply);
+      else if (a === 'cs-hint') csHint();
+      else if (a === 'cs-stop') { CS.drill = null; csGoto(CS.ply); }
+      else if (a === 'cs-next') csNext(1);
+      else if (a === 'cs-due') csReviewDue();
+    }
+    else if (a === 'pz-retry') retryPuzzle();
     else if (a === 'pz-next') {
       if (PZ.col.review) { const id = PZ.cur && PZ.cur.rv; PZ.col = reviewCollection(); const due = PZ.col.items.findIndex((p) => p.rv.due <= Date.now()); loadPuzzle(due >= 0 ? due : Math.max(0, PZ.col.items.findIndex((p) => p.rv === id))); }
       else loadPuzzle(PZ.idx + 1 < PZ.col.items.length ? PZ.idx + 1 : 0);
@@ -1868,6 +2403,11 @@
   $('olCode').onkeydown = (e) => { if (e.key === 'Enter') { const c = e.target.value.trim().toUpperCase(); if (c) olStart('join', c); } };
   $('hintBtn').onclick = () => S.mode === 'online' ? null : (S.mode === 'puzzle' ? puzzleHint() : S.mode === 'play' && S.drill ? S.state === 'user' && drillHint() : S.mode === 'games' ? (S.state === 'reveal' ? (S.coach.gmNext = false, gmGoto(GM.ply + 1)) : gmGoto(GM.ply + 1)) : showHint());
   $('undoBtn').onclick = () => S.mode === 'online' ? null : (S.mode === 'puzzle' ? loadPuzzle(PZ.idx) : S.mode === 'games' ? gmGoto(GM.guess ? gmPrevAsk() : GM.ply - 1) : undo());
+  $('csCh').onchange = (e) => { const ch = CS.data.chapters[+e.target.value]; csOpen({ ch, ls: ch.lessons[0], line: ch.lessons[0].lines[0] }); };
+  $('csLs').onchange = (e) => { const ls = CS.ch.lessons[+e.target.value]; csOpen({ ch: CS.ch, ls, line: ls.lines[0] }); };
+  $('csNote').oninput = (e) => { if (!CS.line) return; const v = e.target.value; if (v.trim()) CS.notes[CS.line.id] = v; else delete CS.notes[CS.line.id]; store.set('courseNote', CS.notes); };
+  $('anMs').onchange = (e) => { AN.ms = +e.target.value; store.set('anMs', AN.ms); anGoto(AN.ply); };
+  $('bkFile').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) restoreBackup(f); };
   $('pzCol').onchange = (e) => openCollection(e.target.value, 0);
   $('impBtn').onclick = () => {
     if (S.hist.length > 2 && !S.result && !confirm('Bỏ ván đang chơi để nhập ván mới?')) return;
@@ -1902,6 +2442,12 @@
   document.addEventListener('keydown', (e) => {
     if (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
     if (S.mode === 'online' && e.key !== 'Escape') return; // không gợi ý/đi lại khi chơi online
+    if (e.metaKey || e.ctrlKey || e.altKey ? false : e.key === 'f' || e.key === 'F') { $('navFlip').click(); return; }
+    if (S.mode !== 'games' && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) { if (navOk()) { e.preventDefault(); $(e.key === 'ArrowRight' ? 'navNext' : 'navPrev').click(); } return; }
+    if (S.mode === 'course' || S.mode === 'analysis') {
+      if (e.key === 'h' || e.key === 'H') { if (S.mode === 'course') csHint(); } else if (e.key === 'Escape') { S.selected = -1; if (AN.setup) AN.setup.from = -1; render(); }
+      return;
+    }
     if (S.mode === 'games' && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) { e.preventDefault(); $(e.key === 'ArrowRight' ? 'hintBtn' : 'undoBtn').click(); return; }
     if (e.key === 'h' || e.key === 'H') $('hintBtn').click();
     else if (e.key === 'u' || e.key === 'U' || (e.key === 'z' && (e.metaKey || e.ctrlKey))) $('undoBtn').click();
@@ -1915,5 +2461,5 @@
   if (invite && /^[A-Za-z0-9]{4,8}$/.test(invite)) { OL.pendingJoin = invite.toUpperCase(); history.replaceState(null, '', location.pathname); }
   const m0 = OL.pendingJoin ? 'online' : store.get('mode', 'play');
   S.mode = 'none';
-  setMode(['play', 'puzzle', 'games', 'online'].includes(m0) ? m0 : 'play');
+  setMode(MODES.includes(m0) ? m0 : 'play');
 })();

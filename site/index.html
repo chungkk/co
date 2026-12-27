@@ -11,15 +11,17 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@700&text=%E5%B8%A5%E4%BB%95%E7%9B%B8%E5%82%8C%E4%BF%A5%E7%82%AE%E5%85%B5%E5%B0%87%E5%A3%AB%E8%B1%A1%E9%A6%AC%E8%BB%8A%E7%A0%B2%E5%8D%92%E6%A5%9A%E6%B2%B3%E6%BC%A2%E7%95%8C&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css?v=10">
+<link rel="stylesheet" href="css/style.css?v=11">
 </head>
 <body>
 <header class="top">
   <div class="brand"><span class="logo">帥</span><div><h1>Cờ Tướng</h1><p>Luyện cùng máy, có thầy chỉ nước</p></div></div>
   <nav class="tabs" role="tablist">
     <button data-mode="play">Đấu với máy</button>
+    <button data-mode="course">Học khai cuộc</button>
     <button data-mode="puzzle">Bài tập sát cục</button>
     <button data-mode="games">Ván đại sư</button>
+    <button data-mode="analysis">Phân tích</button>
     <button data-mode="online">Chơi online</button>
   </nav>
   <div class="controls play-only">
@@ -54,7 +56,16 @@
       </svg>
       <div class="pieces" id="pieces"></div>
     </div>
-    <div class="evalbar play-only" title="Thế cờ theo đánh giá của máy">
+    <div class="navbar" role="group" aria-label="Điều khiển bàn cờ">
+      <button class="btn" id="navFlip" data-act="nav-flip" title="Xoay bàn (F)" aria-label="Xoay bàn">⇅ <span>Xoay</span></button>
+      <button class="btn" id="navFirst" data-act="nav-first" title="Về đầu" aria-label="Về đầu">⏮</button>
+      <button class="btn" id="navPrev" data-act="nav-prev" title="Lùi một nước (←)" aria-label="Lùi một nước">◁</button>
+      <button class="btn" id="navPlay" data-act="nav-play" title="Tự phát ván" aria-label="Tự phát ván">▶</button>
+      <button class="btn" id="navNext" data-act="nav-next" title="Tiến một nước (→)" aria-label="Tiến một nước">▷</button>
+      <button class="btn" id="navLast" data-act="nav-last" title="Tới cuối" aria-label="Tới cuối">⏭</button>
+      <button class="btn" id="navAnalyze" data-act="nav-analyze" title="Mở thế cờ này trong phòng phân tích" aria-label="Phân tích">🔍 <span>Phân tích</span></button>
+    </div>
+    <div class="evalbar" title="Thế cờ theo đánh giá của máy">
       <div class="evaltrack"><div class="evalfill" id="evalFill"></div><div class="evalmid"></div></div>
       <span id="evalText">Cân bằng</span>
     </div>
@@ -91,6 +102,46 @@
       <div class="card-h">Khai cuộc đại sư <span class="muted small">từ 104.186 ván giải đấu</span></div>
       <div id="pro"></div>
       <div class="drill"><select id="drillOp" aria-label="Khai cuộc muốn luyện"></select><button class="btn" id="drillBtn">Luyện khai cuộc</button></div>
+    </div>
+    <div class="card course-only">
+      <div class="card-h">Giáo trình <span class="muted small" id="csProgress"></span></div>
+      <button class="btn full cs-due" id="csDueBtn" data-act="cs-due" hidden></button>
+      <select id="csCh" class="full" aria-label="Chương"></select>
+      <select id="csLs" class="full" aria-label="Bài học"></select>
+      <div class="csbar" id="csBar" aria-hidden="true"></div>
+      <div id="csLines" class="cslines"></div>
+      <div class="seg" role="group" aria-label="Bên luyện"><button data-act="cs-side" data-side="1">Luyện bên Đỏ</button><button data-act="cs-side" data-side="-1">Luyện bên Đen</button></div>
+      <div class="cs-go"><button class="btn primary" data-act="cs-start">Luyện từ đầu</button><button class="btn" id="csFrom" data-act="cs-from" title="Luyện tiếp từ nước đang xem">Luyện từ đây</button></div>
+      <label class="small muted" for="csNote">Ghi chú của bạn cho biến này</label>
+      <textarea id="csNote" class="full" rows="2" maxlength="2000" placeholder="Ý chính, nước hay quên…"></textarea>
+    </div>
+    <div class="card analysis-only" id="anMain">
+      <div class="card-h">Máy phân tích <span class="an-top"><select id="anMs" aria-label="Thời gian nghĩ"><option value="500">0,5 giây</option><option value="1000">1 giây</option><option value="2000">2 giây</option></select><button class="btn" id="anOn" data-act="an-on"></button></span></div>
+      <div id="anPv"></div>
+      <div id="anBranch" class="pzweak"></div>
+      <div class="an-actions">
+        <button class="btn" data-act="an-setup">Xếp thế cờ</button>
+        <button class="btn" data-act="an-play">♟ Đánh với máy</button>
+        <button class="btn" data-act="an-new">Bàn mới</button>
+        <button class="btn" id="anCut" data-act="an-cut" title="Xoá nước đang xem và các nước sau nó">Xoá nước</button>
+      </div>
+      <details class="imp">
+        <summary>Nhập / lưu kỳ phổ, FEN</summary>
+        <textarea id="anText" class="full" rows="3" placeholder="Dán FEN hoặc biên bản nước đi…" aria-label="FEN hoặc biên bản"></textarea>
+        <div class="imp-row"><button class="btn primary" data-act="an-import">Nhập</button><button class="btn" data-act="an-fen">Chép FEN</button><button class="btn" data-act="an-save" title="Lưu đường đang xem ra file .txt, nhập lại được">Lưu kỳ phổ</button></div>
+      </details>
+      <p class="small ol-err" id="anErr" role="status"></p>
+    </div>
+    <div class="card analysis-only" id="anSetup" hidden>
+      <div class="card-h">Xếp thế cờ</div>
+      <div id="suTools" class="sutools"></div>
+      <div class="an-actions">
+        <button class="btn" id="suSide" data-act="an-su-side"></button>
+        <button class="btn" data-act="an-su-empty">Bàn trống</button>
+        <button class="btn" data-act="an-su-start">Bàn ban đầu</button>
+        <button class="btn" data-act="an-su-cancel">Huỷ</button>
+      </div>
+      <button class="btn primary full ol-btn" id="suDone" data-act="an-su-done">Xong</button>
     </div>
     <div class="card puzzle-only">
       <div class="card-h">Bài tập <span class="muted small" id="pzProgress"></span></div>
@@ -138,6 +189,8 @@
       <label class="tog"><input type="checkbox" id="optThreats"> Viền đỏ quân của tôi đang bị đe dọa</label>
       <label class="tog"><input type="checkbox" id="optHan"> Quân cờ chữ Hán (tắt: chữ Việt X, M, P…)</label>
       <label class="tog"><input type="checkbox" id="optSound"> Âm thanh</label>
+      <div class="bk"><button class="btn" data-act="bk-save">Sao lưu tiến độ</button><button class="btn" data-act="bk-load">Khôi phục</button><input type="file" id="bkFile" accept=".json,application/json" hidden></div>
+      <p class="muted small" id="bkMsg" role="status">Tiến độ chỉ nằm trên trình duyệt này. Sao lưu ra file để chuyển máy hoặc phòng khi xoá dữ liệu duyệt web.</p>
       <p class="muted small" id="engInfo"></p>
       <p class="muted small">Ký hiệu nước đi: <b>Quân · cột · tiến/thoái/bình · số</b>. Cột đánh số 1–9 từ phải sang trái theo phía mỗi bên (xem số ở mép bàn cờ). Ví dụ "Pháo 2 bình 5" là Pháo ở cột 2 đi ngang sang cột 5.</p>
     </details>
@@ -148,7 +201,7 @@
 </footer>
 <script src="js/engine.js?v=3"></script>
 <script src="js/puzzles.js?v=1"></script>
-<script src="js/notation.js?v=1"></script>
-<script src="js/app.js?v=14"></script>
+<script src="js/notation.js?v=2"></script>
+<script src="js/app.js?v=15"></script>
 </body>
 </html>

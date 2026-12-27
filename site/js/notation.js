@@ -83,6 +83,32 @@
     return null;
   }
 
+  // Thế cờ người dùng tự xếp: thêm số lượng quân và ô được phép đứng (máy chủ engine cũng chỉ chịu được thế cờ có thật)
+  const MAXN = { k: 1, a: 2, b: 2, n: 2, r: 2, c: 2, p: 5 }, PNAME = { k: 'Tướng', a: 'Sĩ', b: 'Tượng', n: 'Mã', r: 'Xe', c: 'Pháo', p: 'Tốt' };
+  const ADV = ['93', '95', '84', '73', '75'], ELE = ['92', '96', '70', '74', '78', '52', '56'];
+  function checkSetup(fen) {
+    // chữ hoa/thường theo FEN chuẩn: h = mã, e = tượng
+    const norm = fen.trim().split(/\s+/), rows = norm[0].split('/');
+    if (rows.length !== 10) return 'FEN phải có 10 hàng.';
+    const cnt = {};
+    for (let r = 0; r < 10; r++) {
+      let c = 0;
+      for (let ch of rows[r]) {
+        if (/\d/.test(ch)) { c += +ch; continue; }
+        const low = ({ h: 'n', e: 'b' })[ch.toLowerCase()] || ch.toLowerCase(), red = ch !== ch.toLowerCase(), who = PNAME[low] + (red ? ' Đỏ' : ' Đen');
+        const rr = red ? r : 9 - r, at = rr + '' + c; // hàng theo phía bên đó: 9 = hàng đáy của mình
+        const k = low + red; cnt[k] = (cnt[k] || 0) + 1;
+        if (cnt[k] > MAXN[low]) return 'Quá nhiều quân ' + who + ' (tối đa ' + MAXN[low] + ').';
+        if (low === 'k' && (rr < 7 || c < 3 || c > 5)) return who + ' phải ở trong cung.';
+        if (low === 'a' && !ADV.includes(at)) return who + ' chỉ đứng được ở 5 điểm trong cung.';
+        if (low === 'b' && !ELE.includes(at)) return who + ' chỉ đứng được ở 7 điểm bên phần sân của mình.';
+        if (low === 'p' && (rr > 6 || (rr > 4 && c % 2))) return who + ' đứng ở ô không thể có.';
+        c++;
+      }
+    }
+    return checkFen(fen);
+  }
+
   /* Đọc văn bản: trả về { fen, moves, err, notation }.
      fen: thế xuất phát (null = thế ban đầu), moves: các nước đọc được. */
   function parse(text) {
@@ -123,5 +149,5 @@
     return out;
   }
 
-  G.Notation = { parse, checkFen, keyOf };
+  G.Notation = { parse, checkFen, checkSetup, keyOf };
 })(typeof self !== 'undefined' ? self : globalThis);

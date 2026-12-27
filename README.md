@@ -38,3 +38,9 @@ Nguồn: [chasoft/community-xiangqi-games-database](https://github.com/chasoft/c
 - `node build-classics.js <id>` → `data/puzzles/<id>.json`: sát cục cổ phổ/sách sát pháp, engine kiểm chứng.
 - `node dedupe-puzzles.js`: bỏ thế cờ trùng trong cùng bộ (bài giữ chỉ số gốc ở trường `k` để tiến độ đã lưu không lệch). Thế cờ có ở nhiều bộ: giải một lần là tính đã giải ở mọi bộ.
 - `node build-games.js` → `data/games/`: 46 bộ ván đại sư (~8.8k ván) để xem lại và luyện đoán nước.
+- `node tools/build-course.js` → `data/course.json`: lộ trình học khai cuộc (chương → bài ECCO → biến) dựng từ `book.json`. Mã biến tính từ chính các nước đi nên dựng lại không làm lệch tiến độ đã lưu.
+
+## Học khai cuộc, phòng phân tích, sao lưu (web)
+- Học khai cuộc: thẻ nhớ `cotuong.course` theo `mã biến:r|b` (bên cầm quân), giãn lịch như sổ lỗi sai; đi đúng trọn biến ở hai kỳ ôn khác nhau thì tính là đã thuộc. Luyện từ giữa biến hoặc trước hạn không đẩy lịch.
+- Phân tích: cây nước có nhánh (`cotuong.analysis`), 3 phương án từ `/api/analyse`. Thế cờ tự xếp phải qua `Notation.checkSetup`.
+- Sao lưu: file JSON gồm các khóa liệt kê trong `BACKUP` (`site/js/app.js`), không có mã bí mật chơi online. Thêm khóa lưu trữ mới thì thêm vào đó kèm hàm kiểm tra kiểu.
