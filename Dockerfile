@@ -31,14 +31,41 @@ RUN cd pika/src \
  && cp pikafish pikafish.nnue NNUE-License.md ../Copying.txt ../AUTHORS /opt/pikafish/ \
  && printf 'uci\nisready\nposition startpos\ngo depth 8\n' | (cd /opt/pikafish && timeout 20 ./pikafish) | grep -q bestmove
 
+# ---------- Biên dịch Stockfish cho cờ vua (GPLv3: https://github.com/official-stockfish/Stockfish) ----------
+# Mạng nơ-ron được nhúng vào file chạy khi biên dịch; tải trước và kiểm tra SHA-256.
+FROM debian:bookworm-slim AS stockfish
+ARG SF_TAG=sf_19
+ARG SF_SRC_SHA=519b653d0d1ffb96531d982ccbe5c6a19425e8388e0e3c2f70f34b424ab32d76
+ARG SF_NET=nn-1a298aa575a0.nnue
+ARG SF_NET_SHA=1a298aa575a085434d29027978dc36867fe9c5bcea9376654b7a8eba1e52dfc2
+RUN apt-get update && apt-get install -y --no-install-recommends build-essential ca-certificates curl \
+ && rm -rf /var/lib/apt/lists/*
+WORKDIR /build
+RUN curl -fsSL -o src.tgz "https://github.com/official-stockfish/Stockfish/archive/refs/tags/${SF_TAG}.tar.gz" \
+ && echo "${SF_SRC_SHA}  src.tgz" | sha256sum -c - \
+ && tar xzf src.tgz && mv "Stockfish-${SF_TAG}" sf \
+ && curl -fsSL -o "sf/src/${SF_NET}" "https://tests.stockfishchess.org/api/nn/${SF_NET}" \
+ && echo "${SF_NET_SHA}  sf/src/${SF_NET}" | sha256sum -c -
+RUN cd sf/src \
+ && case "$(uname -m)" in \
+      aarch64) if grep -q asimddp /proc/cpuinfo; then A=armv8-dotprod; else A=armv8; fi ;; \
+      x86_64) A=native ;; \
+      *) A=general-64 ;; \
+    esac \
+ && echo "ARCH=$A" && make -j"$(nproc)" build ARCH="$A" COMP=gcc >/dev/null \
+ && strip stockfish \
+ && mkdir -p /opt/stockfish && cp stockfish ../Copying.txt ../AUTHORS /opt/stockfish/ \
+ && printf 'uci\nisready\nposition startpos\ngo depth 8\n' | timeout 20 /opt/stockfish/stockfish | grep -q bestmove
+
 # ---------- Trang web (nginx) + máy chủ phân tích (Node) ----------
 FROM nginx:1.27-bookworm
 RUN apt-get update && apt-get install -y --no-install-recommends nodejs libstdc++6 \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=pikafish /opt/pikafish /opt/pikafish
+COPY --from=stockfish /opt/stockfish /opt/stockfish
 COPY server/ /opt/engine-server/
 # luật cờ dùng chung với bản web để máy chủ kiểm tra nước đi khi chơi online
-COPY site/js/engine.js /opt/engine-server/engine.js
+COPY site/js/search.js site/js/engine.js site/js/vua-engine.js site/js/vua-notation.js /opt/engine-server/
 COPY server/90-engine-server.sh /docker-entrypoint.d/90-engine-server.sh
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 COPY site/ /usr/share/nginx/html/

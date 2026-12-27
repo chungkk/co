@@ -3,24 +3,30 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Cờ Tướng: luyện cùng máy</title>
-<meta name="description" content="Chơi cờ tướng với máy, có thầy gợi ý nước đi, giải thích lý do và chấm điểm từng nước để bạn tiến bộ.">
+<title>Cờ: cờ tướng, cờ vua, luyện cùng máy</title>
+<meta name="description" content="Chơi cờ tướng, cờ vua với máy hoặc với bạn bè, có thầy gợi ý nước đi, giải thích lý do và chấm điểm từng nước để bạn tiến bộ.">
 <meta name="theme-color" content="#7a2e1f">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='29' fill='%23f6e6c4' stroke='%23b3261e' stroke-width='5'/%3E%3Ctext x='32' y='44' font-size='34' text-anchor='middle' fill='%23b3261e' font-family='serif' font-weight='700'%3E帥%3C/text%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@700&text=%E5%B8%A5%E4%BB%95%E7%9B%B8%E5%82%8C%E4%BF%A5%E7%82%AE%E5%85%B5%E5%B0%87%E5%A3%AB%E8%B1%A1%E9%A6%AC%E8%BB%8A%E7%A0%B2%E5%8D%92%E6%A5%9A%E6%B2%B3%E6%BC%A2%E7%95%8C&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css?v=11">
+<link rel="stylesheet" href="css/style.css?v=12">
 </head>
 <body>
+<div id="hub" hidden>
+  <header class="hub-top"><h1>Cờ</h1><p>Chơi với máy, với bạn bè, có thầy chỉ nước và giải thích lý do.</p></header>
+  <div id="hubGames" class="hub-games"></div>
+  <p class="hub-soon">Sắp có: cờ úp, caro, cờ vây.</p>
+</div>
+<div id="app" hidden>
 <header class="top">
-  <div class="brand"><span class="logo">帥</span><div><h1>Cờ Tướng</h1><p>Luyện cùng máy, có thầy chỉ nước</p></div></div>
+  <a class="brand" href="./" id="brand" title="Chọn môn cờ khác"><span class="logo" id="logo"></span><span class="brand-t"><strong id="gameTitle" role="heading" aria-level="1"></strong><span class="brand-back">‹ Các môn cờ</span></span></a>
   <nav class="tabs" role="tablist">
     <button data-mode="play">Đấu với máy</button>
     <button data-mode="course">Học khai cuộc</button>
-    <button data-mode="puzzle">Bài tập sát cục</button>
-    <button data-mode="games">Ván đại sư</button>
+    <button data-mode="puzzle" data-t="tabPuzzle">Bài tập sát cục</button>
+    <button data-mode="games" data-t="tabGames">Ván đại sư</button>
     <button data-mode="analysis">Phân tích</button>
     <button data-mode="online">Chơi online</button>
   </nav>
@@ -55,6 +61,7 @@
         <g id="marks"></g>
       </svg>
       <div class="pieces" id="pieces"></div>
+      <div class="promo" id="promo" role="dialog" aria-label="Chọn quân phong cấp" hidden></div>
     </div>
     <div class="navbar" role="group" aria-label="Điều khiển bàn cờ">
       <button class="btn" id="navFlip" data-act="nav-flip" title="Xoay bàn (F)" aria-label="Xoay bàn">⇅ <span>Xoay</span></button>
@@ -89,7 +96,7 @@
         <button class="btn full ol-btn" data-act="ol-new">Tạo phòng, mời bạn bè</button>
         <div class="ol-join"><input id="olCode" class="full" maxlength="8" placeholder="Nhập mã phòng" autocapitalize="characters" autocomplete="off"><button class="btn" data-act="ol-join">Vào</button></div>
         <p class="small ol-err" id="olErr" role="status"></p>
-        <p class="muted small">Không cần tài khoản. Trong ván không có gợi ý của máy; hết ván có thể nhờ Pikafish phân tích.</p>
+        <p class="muted small">Không cần tài khoản. Trong ván không có gợi ý của máy; hết ván có thể nhờ máy phân tích.</p>
       </div>
       <div id="olGame" hidden>
         <div id="olPlayers"></div>
@@ -99,7 +106,7 @@
       </div>
     </div>
     <div class="card play-only">
-      <div class="card-h">Khai cuộc đại sư <span class="muted small">từ 104.186 ván giải đấu</span></div>
+      <div class="card-h" data-t="proHead">Khai cuộc đại sư <span class="muted small">từ 104.186 ván giải đấu</span></div>
       <div id="pro"></div>
       <div class="drill"><select id="drillOp" aria-label="Khai cuộc muốn luyện"></select><button class="btn" id="drillBtn">Luyện khai cuộc</button></div>
     </div>
@@ -110,7 +117,7 @@
       <select id="csLs" class="full" aria-label="Bài học"></select>
       <div class="csbar" id="csBar" aria-hidden="true"></div>
       <div id="csLines" class="cslines"></div>
-      <div class="seg" role="group" aria-label="Bên luyện"><button data-act="cs-side" data-side="1">Luyện bên Đỏ</button><button data-act="cs-side" data-side="-1">Luyện bên Đen</button></div>
+      <div class="seg" role="group" aria-label="Bên luyện"><button data-act="cs-side" data-side="1" data-side-name="1" data-pre="Luyện bên ">Luyện bên Đỏ</button><button data-act="cs-side" data-side="-1" data-side-name="-1" data-pre="Luyện bên ">Luyện bên Đen</button></div>
       <div class="cs-go"><button class="btn primary" data-act="cs-start">Luyện từ đầu</button><button class="btn" id="csFrom" data-act="cs-from" title="Luyện tiếp từ nước đang xem">Luyện từ đây</button></div>
       <label class="small muted" for="csNote">Ghi chú của bạn cho biến này</label>
       <textarea id="csNote" class="full" rows="2" maxlength="2000" placeholder="Ý chính, nước hay quên…"></textarea>
@@ -155,7 +162,7 @@
       <div id="pzList" class="pzlist"></div>
     </div>
     <div class="card games-only">
-      <div class="card-h">Ván đại sư <span class="muted small" id="gmPly"></span></div>
+      <div class="card-h"><span data-t="tabGames">Ván đại sư</span> <span class="muted small" id="gmPly"></span></div>
       <select id="gmCol" class="full" aria-label="Bộ sưu tập"></select>
       <div class="gm-actions">
         <button class="btn" data-act="gm-first" title="Về đầu ván">⏮</button>
@@ -174,10 +181,10 @@
     </div>
     <details class="card play-only imp">
       <summary>Nhập ván / thế cờ của bạn</summary>
-      <p class="muted small">Dán FEN, biên bản nước đi (Pháo 2 bình 5…, P2-5…, C2.5…, 炮二平五…) hoặc FEN kèm nước đi. Sau đó đánh tiếp với máy hoặc bấm "Phân tích ván" để thầy chấm từng nước.</p>
-      <textarea id="impText" class="full" rows="4" placeholder="1. Pháo 2 bình 5  Mã 8 tiến 7&#10;2. Mã 2 tiến 3  Xe 9 bình 8 …"></textarea>
+      <p class="muted small" data-t="impHelp">Dán FEN, biên bản nước đi (Pháo 2 bình 5…, P2-5…, C2.5…, 炮二平五…) hoặc FEN kèm nước đi. Sau đó đánh tiếp với máy hoặc bấm "Phân tích ván" để thầy chấm từng nước.</p>
+      <textarea id="impText" data-tp="impPh" class="full" rows="4" placeholder="1. Pháo 2 bình 5  Mã 8 tiến 7&#10;2. Mã 2 tiến 3  Xe 9 bình 8 …"></textarea>
       <div class="imp-row">
-        <label>Tôi cầm <select id="impSide"><option value="1">Đỏ</option><option value="-1">Đen</option><option value="move">Bên tới lượt</option></select></label>
+        <label>Tôi cầm <select id="impSide"><option value="1" data-side-name="1">Đỏ</option><option value="-1" data-side-name="-1">Đen</option><option value="move">Bên tới lượt</option></select></label>
         <button class="btn primary" id="impBtn">Nhập</button>
         <button class="btn" id="fenBtn" title="Chép FEN của thế cờ đang hiển thị">Chép FEN</button>
       </div>
@@ -187,21 +194,19 @@
       <summary>Tùy chọn</summary>
       <label class="tog play-only"><input type="checkbox" id="optWarn"> Hỏi lại khi tôi đi nước hỏng</label>
       <label class="tog"><input type="checkbox" id="optThreats"> Viền đỏ quân của tôi đang bị đe dọa</label>
-      <label class="tog"><input type="checkbox" id="optHan"> Quân cờ chữ Hán (tắt: chữ Việt X, M, P…)</label>
+      <label class="tog"><input type="checkbox" id="optHan"> <span data-t="optLook">Quân cờ chữ Hán (tắt: chữ Việt X, M, P…)</span></label>
       <label class="tog"><input type="checkbox" id="optSound"> Âm thanh</label>
       <div class="bk"><button class="btn" data-act="bk-save">Sao lưu tiến độ</button><button class="btn" data-act="bk-load">Khôi phục</button><input type="file" id="bkFile" accept=".json,application/json" hidden></div>
       <p class="muted small" id="bkMsg" role="status">Tiến độ chỉ nằm trên trình duyệt này. Sao lưu ra file để chuyển máy hoặc phòng khi xoá dữ liệu duyệt web.</p>
       <p class="muted small" id="engInfo"></p>
-      <p class="muted small">Ký hiệu nước đi: <b>Quân · cột · tiến/thoái/bình · số</b>. Cột đánh số 1–9 từ phải sang trái theo phía mỗi bên (xem số ở mép bàn cờ). Ví dụ "Pháo 2 bình 5" là Pháo ở cột 2 đi ngang sang cột 5.</p>
+      <p class="muted small" data-t="notationHelp">Ký hiệu nước đi: <b>Quân · cột · tiến/thoái/bình · số</b>. Cột đánh số 1–9 từ phải sang trái theo phía mỗi bên (xem số ở mép bàn cờ). Ví dụ "Pháo 2 bình 5" là Pháo ở cột 2 đi ngang sang cột 5.</p>
     </details>
   </aside>
 </main>
-<footer class="credits">
+<footer class="credits" data-t="credits">
   Dữ liệu ván cờ, cờ thế: <a href="https://github.com/chasoft/community-xiangqi-games-database" target="_blank" rel="noopener">kho cộng đồng của vietcotuong.com</a> (nguồn gốc dpxq.com và các sách cờ). Bộ 68 Sát pháp cơ bản: Jim Png Hau Cheng (xqinenglish.com). Tên ván, tên kỳ thủ được phiên âm Hán-Việt tự động.
 </footer>
-<script src="js/engine.js?v=3"></script>
-<script src="js/puzzles.js?v=1"></script>
-<script src="js/notation.js?v=2"></script>
-<script src="js/app.js?v=15"></script>
+</div>
+<script src="js/boot.js?v=1"></script>
 </body>
 </html>

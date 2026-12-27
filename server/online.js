@@ -6,23 +6,32 @@ const crypto = require('crypto');
 const path = require('path');
 const fs = require('fs');
 
-// luật cờ dùng chung với bản web (site/js/engine.js; trong Docker chép vào cạnh file này)
-for (const f of [path.join(__dirname, 'engine.js'), path.join(__dirname, '../site/js/engine.js')]) {
-  if (fs.existsSync(f)) { require(f); break; }
+// luật cờ dùng chung với bản web (site/js/*.js; trong Docker chép vào cạnh file này)
+for (const n of ['engine.js', 'vua-engine.js']) {
+  for (const f of [path.join(__dirname, n), path.join(__dirname, '../site/js', n)]) {
+    if (fs.existsSync(f)) { require(f); break; }
+  }
 }
-const { Pos, RED, BLACK } = globalThis.XQ;
+const { RED, BLACK } = globalThis.XQ; // bên đi trước / đi sau, chung cho mọi môn
+// maxPly: cờ tướng không có luật 50 nước ở đây nên giới hạn độ dài ván
+const GAMES = {
+  tuong: { Pos: globalThis.XQ.Pos, title: 'cờ tướng', maxPly: 300 },
+  vua: { Pos: globalThis.CV.Pos, title: 'cờ vua', maxPly: 1000 },
+};
+// máy khách cũ và app iOS không gửi "game": cờ tướng
+const gameOf = (q) => (q.game === undefined ? 'tuong' : typeof q.game === 'string' && Object.hasOwn(GAMES, q.game) ? q.game : null);
 
 // thời gian: [phút gốc, giây cộng mỗi nước]
 const TC = { '3+2': [3, 2], '5+3': [5, 3], '10+5': [10, 5], '15+10': [15, 10], '30+0': [30, 0] };
 const DEFAULT_TC = '10+5';
 const MAX_ROOMS = 3000;
-const MAX_PLY = 300;
 const WAIT_TTL = 30 * 60e3; // phòng chờ không ai vào
 const IDLE_TTL = 15 * 60e3; // ván đã xong, không còn ai kết nối
 const LEAVE_QUICK_MS = 20e3; // người chờ ghép ngẫu nhiên đã rời đi
 
 const rooms = new Map();
-const quick = new Map(); // tc → mã phòng đang chờ ghép ngẫu nhiên
+const quick = new Map(); // môn|tc → mã phòng đang chờ ghép ngẫu nhiên
+const quickKey = (r) => r.game + '|' + r.tc;
 const createLog = new Map(); // ip → [thời điểm tạo phòng]
 
 const now = () => Date.now();
@@ -43,8 +52,9 @@ const cleanName = (n) => {
 const validToken = (t) => typeof t === 'string' && /^[A-Za-z0-9_-]{16,64}$/.test(t);
 
 class Room {
-  constructor(tc, isQuick) {
+  constructor(tc, isQuick, game) {
     this.id = newId();
+    this.game = game;
     this.tc = TC[tc] ? tc : DEFAULT_TC;
     this.quick = !!isQuick;
     this.created = this.last = now();
@@ -55,7 +65,7 @@ class Room {
     rooms.set(this.id, this);
   }
   reset() {
-    this.pos = Pos.start();
+    this.pos = GAMES[this.game].Pos.start();
     this.moves = [];
     const [m, inc] = TC[this.tc];
     this.base = m * 60e3; this.inc = inc * 1e3;
@@ -88,8 +98,13 @@ class Room {
     const s = this.pos.side;
     if (this.clock[s] - (now() - this.turnStart) <= 0) {
       this.clock[s] = 0;
-      this.finish(-s, 'time');
+      this.flag(s);
     } else this.armFlag();
+  }
+  // bên s hết giờ: thua, trừ khi (cờ vua) đối phương chỉ còn mỗi Vua thì hòa
+  flag(s) {
+    if (this.game === 'vua' && this.pos.b.filter((p) => p * -s > 0).length === 1) this.finish(0, 'bare');
+    else this.finish(-s, 'time');
   }
   finish(winner, reason) {
     if (this.status === 'playing') {
@@ -109,16 +124,16 @@ class Room {
     if (ply !== this.moves.length) return 'Thế cờ đã thay đổi, hãy tải lại.';
     if (!Number.isInteger(m) || !this.pos.isLegal(m)) return 'Nước đi không hợp lệ.';
     const t = now(), used = t - this.turnStart;
-    if (this.clock[side] - used <= 0) { this.clock[side] = 0; this.finish(-side, 'time'); return 'Hết giờ.'; }
+    if (this.clock[side] - used <= 0) { this.clock[side] = 0; this.flag(side); return 'Hết giờ.'; }
     this.clock[side] += this.inc - used;
     this.pos.make(m);
     this.moves.push(m);
     this.turnStart = t;
     this.last = t;
     this.drawOffer = 0;
-    if (this.pos.legalMoves().length === 0) this.finish(side, this.pos.inCheck(this.pos.side) ? 'mate' : 'stalemate');
-    else if (this.pos.repCount() >= 3) this.finish(0, 'repetition');
-    else if (this.moves.length >= MAX_PLY) this.finish(0, 'length');
+    const o = this.pos.outcome();
+    if (o) this.finish(o.winner, o.reason);
+    else if (this.moves.length >= GAMES[this.game].maxPly) this.finish(0, 'length');
     else { this.armFlag(); this.broadcast(); }
     return null;
   }
@@ -127,7 +142,7 @@ class Room {
     const clk = (s) => Math.max(0, this.clock[s] - (s === running ? t - this.turnStart : 0));
     const seat = (s) => (this.seats[s] ? this.seats[s].name : null);
     return {
-      room: this.id, status: this.status, tc: this.tc, quick: this.quick,
+      room: this.id, game: this.game, status: this.status, tc: this.tc, quick: this.quick,
       you: side || null,
       names: { r: seat(RED), b: seat(BLACK) },
       online: { r: this.online(RED), b: this.online(BLACK) },
@@ -157,9 +172,11 @@ function allowCreate(ip) {
 
 // ---------- các thao tác ----------
 function create(q, ip) {
+  const game = gameOf(q);
+  if (!game) return [400, { error: 'Môn cờ không hợp lệ.' }];
   if (rooms.size >= MAX_ROOMS) return [503, { error: 'Máy chủ đang quá tải, hãy thử lại sau.' }];
   if (!allowCreate(ip)) return [429, { error: 'Tạo phòng quá nhiều, hãy đợi một lát.' }];
-  const r = new Room(q.tc, false);
+  const r = new Room(q.tc, false, game);
   const side = q.side === 'r' ? RED : q.side === 'b' ? BLACK : crypto.randomInt(2) ? RED : BLACK;
   r.seats[side] = { token: q.token, name: cleanName(q.name) };
   return [200, { room: r.id, side: sideKey(side) }];
@@ -168,11 +185,12 @@ function create(q, ip) {
 function join(q) {
   const r = rooms.get(String(q.room || '').toUpperCase());
   if (!r) return [404, { error: 'Không tìm thấy phòng. Mã phòng sai hoặc phòng đã hết hạn.' }];
+  if (gameOf(q) !== r.game) return [409, { error: 'Phòng này là phòng ' + GAMES[r.game].title + '.', game: r.game }];
   let side = r.sideOf(q.token);
   if (!side && r.status === 'waiting') {
     side = r.seats[RED] ? BLACK : RED;
     r.seats[side] = { token: q.token, name: cleanName(q.name) };
-    if (r.quick && quick.get(r.tc) === r.id) quick.delete(r.tc);
+    if (r.quick && quick.get(quickKey(r)) === r.id) quick.delete(quickKey(r));
     r.start();
     r.broadcast();
   }
@@ -180,16 +198,18 @@ function join(q) {
 }
 
 function quickMatch(q, ip) {
+  const game = gameOf(q);
+  if (!game) return [400, { error: 'Môn cờ không hợp lệ.' }];
   const tc = TC[q.tc] ? q.tc : DEFAULT_TC;
-  const id = quick.get(tc), w = id && rooms.get(id);
-  if (w && w.status === 'waiting' && !w.sideOf(q.token)) return join({ room: w.id, token: q.token, name: q.name });
+  const id = quick.get(game + '|' + tc), w = id && rooms.get(id);
+  if (w && w.status === 'waiting' && !w.sideOf(q.token)) return join({ room: w.id, token: q.token, name: q.name, game });
   if (w && w.sideOf(q.token)) return [200, { room: w.id, side: sideKey(w.sideOf(q.token)) }];
   if (rooms.size >= MAX_ROOMS) return [503, { error: 'Máy chủ đang quá tải, hãy thử lại sau.' }];
   if (!allowCreate(ip)) return [429, { error: 'Tạo phòng quá nhiều, hãy đợi một lát.' }];
-  const r = new Room(tc, true);
+  const r = new Room(tc, true, game);
   const side = crypto.randomInt(2) ? RED : BLACK;
   r.seats[side] = { token: q.token, name: cleanName(q.name) };
-  quick.set(tc, r.id);
+  quick.set(quickKey(r), r.id);
   return [200, { room: r.id, side: sideKey(side) }];
 }
 
@@ -241,7 +261,7 @@ function act(q) {
 
 function closeRoom(r) {
   clearTimeout(r.flagTimer);
-  if (quick.get(r.tc) === r.id) quick.delete(r.tc);
+  if (quick.get(quickKey(r)) === r.id) quick.delete(quickKey(r));
   for (const c of r.conns) { sse(c.res, { room: r.id, status: 'closed' }); try { c.res.end(); } catch (e) { /* đã đóng */ } }
   rooms.delete(r.id);
 }

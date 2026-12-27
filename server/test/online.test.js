@@ -124,7 +124,43 @@ const mv = (moves, name) => { const p = Pos.start(); for (const m of moves) p.ma
   assert.equal((await post('join', { token: tok('G'), room: e.room })).st, 404);
   assert.equal((await post('new', { token: 'ngắn' })).st, 400);
 
-  for (const L of [LA, LB, LW, LC]) L.close();
+  // ---------- cờ vua ----------
+  const CV = globalThis.CV;
+  assert.equal(online._rooms.get(a.room).game, 'tuong', 'máy khách cũ không gửi game: cờ tướng');
+  assert.equal((await post('new', { token: tok('H'), game: 'co-la' })).st, 400);
+  assert.equal((await post('new', { token: tok('H'), game: '__proto__' })).st, 400);
+  // ghép ngẫu nhiên không lẫn môn
+  const q1 = await post('quick', { token: tok('Q1'), tc: '3+2' }), q2 = await post('quick', { token: tok('Q2'), tc: '3+2', game: 'vua' });
+  assert.notEqual(q1.room, q2.room, 'cờ tướng và cờ vua không ghép chung');
+  // vào nhầm môn
+  const v = await post('new', { token: tok('V1'), game: 'vua', side: 'r', tc: '3+2' });
+  const wrong = await post('join', { token: tok('V2'), room: v.room });
+  assert.equal(wrong.st, 409); assert.equal(wrong.game, 'vua');
+  await post('join', { token: tok('V2'), room: v.room, game: 'vua' });
+  const LV = listen(v.room, tok('V1'));
+  await LV.until((s) => s.status === 'playing' && s.game === 'vua');
+  const play = async (ucis) => {
+    const rm = online._rooms.get(v.room);
+    for (const u of ucis) {
+      const side = rm.pos.side, me = rm.seats[side].token, m = rm.pos.fromUci(u), x = await post('act', { token: me, room: v.room, act: 'move', move: m, ply: rm.moves.length });
+      assert.equal(x.st, 200, u + ' ' + x.error);
+    }
+  };
+  await play(['e2e4', 'f7f6', 'd2d4', 'g7g5', 'd1h5']); // chiếu bí kẻ ngốc
+  assert.deepEqual((await LV.until((s) => s.status === 'over')).result, { winner: 'r', reason: 'mate' });
+  const again2 = async () => { await post('act', { token: tok('V1'), room: v.room, act: 'rematch' }); await post('act', { token: tok('V2'), room: v.room, act: 'rematch' }); await LV.until((s) => s.status === 'playing' && !s.moves.length); return online._rooms.get(v.room); };
+  let rv = await again2();
+  rv.pos = CV.Pos.fromFen('8/P6k/8/8/8/8/8/K7 w - -');
+  await play(['a7a8q']);
+  assert.equal(rv.pos.b[0], CV.Q, 'phong cấp');
+  rv.pos = CV.Pos.fromFen('k7/8/1K6/8/8/8/2Q5/8 w - -');
+  await play(['c2c7']);
+  assert.deepEqual((await LV.until((s) => s.status === 'over')).result, { winner: null, reason: 'stalemate' });
+  rv = await again2();
+  rv.pos = CV.Pos.fromFen('8/7k/8/8/8/8/P7/K7 w - -'); rv.clock[1] = 20; rv.turnStart = Date.now(); rv.armFlag();
+  assert.deepEqual((await LV.until((s) => s.status === 'over')).result, { winner: null, reason: 'bare' });
+
+  for (const L of [LA, LB, LW, LC, LV]) L.close();
   srv.close();
   console.log('online: tất cả kiểm tra đều qua');
   process.exit(0);

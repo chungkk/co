@@ -1,8 +1,11 @@
-// Máy chủ phân tích: chạy sẵn vài tiến trình Pikafish (UCI) và trả lời POST /api/analyse.
+// Máy chủ phân tích: chạy sẵn vài tiến trình Pikafish (cờ tướng) và Stockfish (cờ vua), giao thức UCI, trả lời POST /api/analyse.
 // Kèm chơi online (server/online.js): /api/online/*.
 // Không dùng thư viện ngoài. Biến môi trường:
 //   PIKAFISH   đường dẫn file chạy (mặc định /opt/pikafish/pikafish); pikafish.nnue nằm cùng thư mục
-//   ENGINES    số tiến trình engine (mặc định 2), mỗi tiến trình 1 luồng
+//   STOCKFISH  đường dẫn file chạy (mặc định /opt/stockfish/stockfish, mạng nơ-ron nằm sẵn trong file). Thiếu file thì
+//              cờ vua trả 503 và trang web tự dùng máy trong trình duyệt
+//   SF_ENGINES số tiến trình Stockfish (mặc định 1)
+//   ENGINES    số tiến trình Pikafish (mặc định 2), mỗi tiến trình 1 luồng
 //   HASH_MB    bộ nhớ băm mỗi tiến trình (mặc định 64)
 //   ENGINE_PORT  cổng nghe (mặc định 8080, chỉ 127.0.0.1). Không dùng PORT/HOST vì nền tảng
 //                triển khai (Coolify…) hay tự gán chúng cho cả container (nginx đã giữ cổng 80).
@@ -10,10 +13,12 @@
 const http = require('http');
 const { spawn } = require('child_process');
 const path = require('path');
+const fs = require('fs');
 const online = require('./online.js');
 
-const BIN = process.env.PIKAFISH || '/opt/pikafish/pikafish';
-const ENGINES = Math.max(1, +process.env.ENGINES || 2);
+// luật cờ vua để kiểm tra thế cờ trước khi gửi (Stockfish có thể treo với thế cờ vô lý); online.js đã nạp vua-engine.js
+for (const f of [path.join(__dirname, 'vua-notation.js'), path.join(__dirname, '../site/js/vua-notation.js')]) if (fs.existsSync(f)) { require(f); break; }
+
 const HASH_MB = Math.max(16, +process.env.HASH_MB || 64);
 const PORT = +process.env.ENGINE_PORT || 8080;
 const HOST = process.env.ENGINE_HOST || '127.0.0.1';
@@ -22,12 +27,22 @@ const MAX_PER_IP = 3; // số yêu cầu đang chờ tối đa của một đị
 const MAX_MS = 2000, MIN_MS = 100, MAX_PV = 5;
 
 const FEN_RE = /^[rnbakcpRNBAKCP1-9]{1,9}(\/[rnbakcpRNBAKCP1-9]{1,9}){9} [wb]$/;
+const FEN_VUA = /^[rnbqkpRNBQKP1-8]{1,8}(\/[rnbqkpRNBQKP1-8]{1,8}){7} [wb] (-|[KQkq]{1,4}) (-|[a-h][36])$/;
+// mỗi môn một nhóm engine và một hàng đợi. fen(): kiểm tra và chuẩn hoá thế cờ, trả null nếu sai
+const GAMES = {
+  tuong: { bin: process.env.PIKAFISH || '/opt/pikafish/pikafish', n: Math.max(1, +process.env.ENGINES || 2), fen: (f) => (FEN_RE.test(f) ? f : null), tail: ' - - 0 1' },
+  vua: {
+    bin: process.env.STOCKFISH || '/opt/stockfish/stockfish', n: Math.max(1, +process.env.SF_ENGINES || 1), optional: true, tail: ' 0 1',
+    fen: (f) => (FEN_VUA.test(f) && !globalThis.NotationVua.checkSetup(f) ? globalThis.CV.Pos.fromFen(f).toFen() : null),
+  },
+};
+for (const g of Object.values(GAMES)) { g.pool = []; g.queue = []; }
 
 class Engine {
-  constructor(id) { this.id = id; this.busy = false; this.start(); }
+  constructor(id, g) { this.id = id; this.g = g; this.busy = false; this.start(); }
   start() {
     this.buf = ''; this.job = null; this.ready = false;
-    const p = (this.p = spawn(BIN, [], { cwd: path.dirname(BIN), stdio: ['pipe', 'pipe', 'ignore'] }));
+    const p = (this.p = spawn(this.g.bin, [], { cwd: path.dirname(this.g.bin), stdio: ['pipe', 'pipe', 'ignore'] }));
     this.alive = true;
     p.on('error', (e) => log('engine', this.id, 'lỗi', e.message));
     p.stdin.on('error', () => { /* tiến trình đã thoát */ });
@@ -50,7 +65,7 @@ class Engine {
   }
   send(s) { try { this.p.stdin.write(s + '\n'); } catch (e) { /* tiến trình đang khởi động lại */ } }
   line(l) {
-    if (l === 'readyok') { this.ready = true; pump(); return; }
+    if (l === 'readyok') { this.ready = true; pump(this.g); return; }
     const j = this.job; if (!j) return;
     if (l.startsWith('info ') && l.includes(' multipv ') && l.includes(' pv ')) {
       // bỏ các dòng chưa chính xác (lowerbound/upperbound) giữa chừng
@@ -84,25 +99,23 @@ class Engine {
       p.kill('SIGKILL');
     }, job.ms + 5000);
     this.send('setoption name MultiPV value ' + job.mpv);
-    this.send('position fen ' + job.fen + ' - - 0 1');
+    this.send('position fen ' + job.fen + this.g.tail);
     this.send('go movetime ' + job.ms);
   }
   finish(err, res) {
     const j = this.job; this.job = null; this.busy = false;
     clearTimeout(j.timer);
     j.done(err, res);
-    pump();
+    pump(this.g);
   }
 }
 
-const pool = [];
-const queue = [];
 const perIp = new Map();
-function pump() {
-  while (queue.length) {
-    const e = pool.find((x) => x.alive && x.ready && !x.busy);
+function pump(g) {
+  while (g.queue.length) {
+    const e = g.pool.find((x) => x.alive && x.ready && !x.busy);
     if (!e) return;
-    e.run(queue.shift());
+    e.run(g.queue.shift());
   }
 }
 
@@ -111,15 +124,16 @@ const cache = new Map(), CACHE_MAX = 5000;
 function cacheGet(k) { const v = cache.get(k); if (v) { cache.delete(k); cache.set(k, v); } return v; }
 function cacheSet(k, v) { cache.set(k, v); if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value); }
 
-function analyse(fen, mpv, ms, ip) {
+function analyse(game, fen, mpv, ms, ip) {
+  const g = GAMES[game];
   return new Promise((resolve, reject) => {
-    const key = fen + '|' + mpv + '|' + ms, hit = cacheGet(key);
+    const key = game + '|' + fen + '|' + mpv + '|' + ms, hit = cacheGet(key);
     if (hit) return resolve({ ...hit, cached: true });
-    if (queue.length >= MAX_QUEUE) return reject(Object.assign(new Error('busy'), { status: 503 }));
+    if (!g.pool.length || g.queue.length >= MAX_QUEUE) return reject(Object.assign(new Error('busy'), { status: 503 }));
     const n = perIp.get(ip) || 0;
     if (n >= MAX_PER_IP) return reject(Object.assign(new Error('too many'), { status: 429 }));
     perIp.set(ip, n + 1);
-    queue.push({
+    g.queue.push({
       fen, mpv, ms,
       done(err, res) {
         const m = perIp.get(ip) - 1; if (m > 0) perIp.set(ip, m); else perIp.delete(ip);
@@ -127,7 +141,7 @@ function analyse(fen, mpv, ms, ip) {
         cacheSet(key, res); resolve(res);
       },
     });
-    pump();
+    pump(g);
   });
 }
 
@@ -147,20 +161,23 @@ const server = http.createServer((req, res) => {
   // Máy chủ chỉ nghe 127.0.0.1 nên chỉ nginx gửi tới được.
   const ip = String(req.headers['x-real-ip'] || req.socket.remoteAddress).trim();
   if (online.handle(req, res, ip, send)) return;
-  if (req.url === '/api/health') return send(res, 200, { ok: pool.some((e) => e.ready), engines: pool.length, queue: queue.length, cache: cache.size });
+  if (req.url === '/api/health') return send(res, 200, { ok: GAMES.tuong.pool.some((e) => e.ready), engines: GAMES.tuong.pool.length, queue: GAMES.tuong.queue.length, vua: { ok: GAMES.vua.pool.some((e) => e.ready), engines: GAMES.vua.pool.length, queue: GAMES.vua.queue.length }, cache: cache.size });
   if (req.url !== '/api/analyse' || req.method !== 'POST') return send(res, 404, { error: 'not found' });
   let body = '';
   req.on('data', (d) => { body += d; if (body.length > 2000) req.destroy(); });
   req.on('end', async () => {
     let q;
     try { q = JSON.parse(body); } catch (e) { return send(res, 400, { error: 'bad json' }); }
-    const fen = String(q.fen || '').trim();
-    if (!FEN_RE.test(fen)) return send(res, 400, { error: 'bad fen' });
+    if (!q || typeof q !== 'object') return send(res, 400, { error: 'bad json' });
+    const game = q.game === undefined ? 'tuong' : String(q.game); // máy khách cũ và app iOS không gửi "game"
+    if (!Object.hasOwn(GAMES, game)) return send(res, 400, { error: 'bad game' });
+    const fen = GAMES[game].fen(String(q.fen || '').trim());
+    if (!fen) return send(res, 400, { error: 'bad fen' });
     const mpv = Math.min(MAX_PV, Math.max(1, q.multipv | 0 || 1));
     const ms = Math.min(MAX_MS, Math.max(MIN_MS, q.ms | 0 || 1000));
     const t0 = Date.now();
     try {
-      const r = await analyse(fen, mpv, ms, ip);
+      const r = await analyse(game, fen, mpv, ms, ip);
       send(res, 200, { ...r, ms: Date.now() - t0 });
     } catch (e) {
       send(res, e.status || 500, { error: e.message });
@@ -171,5 +188,8 @@ const server = http.createServer((req, res) => {
 function log(...a) { console.log(new Date().toISOString(), ...a); }
 
 server.on('error', (e) => { log('engine-server không mở được cổng', HOST + ':' + PORT, e.message); process.exit(1); });
-for (let i = 0; i < ENGINES; i++) pool.push(new Engine(i));
-server.listen(PORT, HOST, () => log('engine-server nghe', HOST + ':' + PORT, 'engines', ENGINES, 'bin', BIN, 'node', process.version));
+for (const [name, g] of Object.entries(GAMES)) {
+  if (g.optional && !fs.existsSync(g.bin)) { log(name + ': không có engine ở', g.bin, '(trang web dùng máy trong trình duyệt)'); continue; }
+  for (let i = 0; i < g.n; i++) g.pool.push(new Engine(name + i, g));
+}
+server.listen(PORT, HOST, () => log('engine-server nghe', HOST + ':' + PORT, ...Object.entries(GAMES).map(([k, g]) => k + ' ' + g.pool.length), 'node', process.version));
