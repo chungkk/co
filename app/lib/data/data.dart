@@ -194,14 +194,7 @@ class MasterGame {
     [for (final x in (j['notes'] as List?) ?? const []) ((x as List)[0] as int, x[1] as String)],
   );
 
-  List<int> decodeMoves() {
-    final out = <int>[];
-    for (var k = 0; k + 4 <= m.length; k += 4) {
-      final s = m.substring(k, k + 4).codeUnits.map((c) => c - 48).toList();
-      out.add((s[1] * 9 + s[0]) | ((s[3] * 9 + s[2]) << 7));
-    }
-    return out;
-  }
+  List<int> decodeMoves() => _decodeMoves(m);
 }
 
 class GameCollection {
@@ -224,5 +217,51 @@ GameCollection _parseGames(String s) {
   final d = jsonDecode(s) as Map<String, dynamic>;
   return GameCollection(d['id'] as String, d['title'] as String, [
     for (final x in d['games'] as List) MasterGame.fromJson(x as Map<String, dynamic>),
+  ]);
+}
+
+/// Mỗi nước 4 chữ số: cột, hàng đi rồi cột, hàng đến
+List<int> _decodeMoves(String m) {
+  final out = <int>[];
+  for (var k = 0; k + 4 <= m.length; k += 4) {
+    final s = m.substring(k, k + 4).codeUnits.map((c) => c - 48).toList();
+    out.add((s[1] * 9 + s[0]) | ((s[3] * 9 + s[2]) << 7));
+  }
+  return out;
+}
+
+// ---------- Lộ trình khai cuộc (tools/build-course.js) ----------
+class CourseLine {
+  final String id;
+  final List<int> moves;
+  CourseLine(this.id, this.moves);
+}
+
+class Lesson {
+  final String title;
+  final List<CourseLine> lines;
+  Lesson(this.title, this.lines);
+}
+
+class Chapter {
+  final String title;
+  final List<Lesson> lessons;
+  Chapter(this.title, this.lessons);
+  Iterable<CourseLine> get lines => lessons.expand((l) => l.lines);
+}
+
+class CourseData {
+  final List<Chapter> chapters;
+  CourseData(this.chapters);
+}
+
+Future<CourseData> loadCourse() async {
+  final d = jsonDecode(await rootBundle.loadString('assets/data/course.json')) as Map<String, dynamic>;
+  return CourseData([
+    for (final c in d['chapters'] as List)
+      Chapter(c['title'] as String, [
+        for (final l in c['lessons'] as List)
+          Lesson(l['title'] as String, [for (final x in l['lines'] as List) CourseLine(x['id'] as String, _decodeMoves(x['m'] as String))]),
+      ]),
   ]);
 }

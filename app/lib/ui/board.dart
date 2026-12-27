@@ -82,7 +82,7 @@ class _BoardViewState extends State<BoardView> with SingleTickerProviderStateMix
           final pos = g.shownPos;
           final last = g.lastMove;
           final hang = g.hanging;
-          final checkSq = pos.inCheck(pos.side) ? (pos.side > 0 ? pos.kR : pos.kB) : -1;
+          final checkSq = !(g.mode == Mode.analysis && g.an.setup != null) && pos.inCheck(pos.side) ? (pos.side > 0 ? pos.kR : pos.kB) : -1;
           final pieceSize = _cell * scale;
           final pieces = <Widget>[];
           Widget? selectedW, moving, captured;

@@ -1,4 +1,4 @@
-// Trạng thái và luồng ván cờ cho cả 3 chế độ (port từ site/js/app.js).
+// Trạng thái và luồng ván cờ cho các chế độ (port từ site/js/app.js).
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
@@ -14,7 +14,9 @@ import 'constants.dart';
 import 'notation.dart';
 import 'online.dart';
 
-enum Mode { play, puzzle, games, online }
+part 'study.dart';
+
+enum Mode { play, course, puzzle, games, analysis, online }
 
 class Arrow {
   final int m;
@@ -36,7 +38,10 @@ class Coach {
   OpeningInfo? opening;
   bool confirm;
   bool gmNext;
-  Coach(this.title, {this.cls, List<String>? lines, this.busy = false, this.opening, this.confirm = false, this.gmNext = false})
+
+  /// Vừa luyện xong một biến khai cuộc
+  bool csDone;
+  Coach(this.title, {this.cls, List<String>? lines, this.busy = false, this.opening, this.confirm = false, this.gmNext = false, this.csDone = false})
     : lines = lines ?? [];
 }
 
@@ -140,6 +145,12 @@ class GameController extends ChangeNotifier {
 
   ProBook? pro;
 
+  /// Người dùng tự xoay bàn (đặt lại khi đổi chế độ hoặc ván mới)
+  bool flip = false;
+  Timer? _auto;
+  final cs = CourseState();
+  final an = AnalysisState();
+
   // Bài tập
   List<CollectionInfo> pzCols = [];
   PuzzleCollection? pzCol;
@@ -182,6 +193,22 @@ class GameController extends ChangeNotifier {
   ({String title, String? cls, int n})? _gmFlash;
 
   GameController(this.store) {
+    _load();
+    olName = store.get<String>('olName', '');
+    olTc = store.get<String>('olTc', '10+5');
+    online = OnlineClient(
+      token: store.get<String?>('olToken', null),
+      room: store.get<String?>('olRoom', null),
+      onState: _olState,
+      onChange: _render,
+      saveRoom: (r) => store.set('olRoom', r),
+    );
+    store.set('olToken', online.token);
+    online.onGone = (_) => _olLobby();
+  }
+
+  /// Đọc cài đặt và tiến độ đã lưu (lúc mở app và sau khi khôi phục bản sao lưu)
+  void _load() {
     level = store.get<int>('level', 3);
     userSide = store.get<int>('side', RED);
     final o = store.get<Map<String, dynamic>>('opt', {});
@@ -194,17 +221,6 @@ class GameController extends ChangeNotifier {
     pzSolved = store.get<List<dynamic>>('solved', []).map((x) => x is int ? 'thuc-chien:${x - 1}' : x as String).toSet();
     pzSolvedFen = store.get<List<dynamic>>('solvedFen', []).cast<String>().toSet();
     gmKeyOnly = store.get<bool>('gmKey', true);
-    olName = store.get<String>('olName', '');
-    olTc = store.get<String>('olTc', '10+5');
-    online = OnlineClient(
-      token: store.get<String?>('olToken', null),
-      room: store.get<String?>('olRoom', null),
-      onState: _olState,
-      onChange: _render,
-      saveRoom: (r) => store.set('olRoom', r),
-    );
-    store.set('olToken', online.token);
-    online.onGone = (_) => _olLobby();
     reviews = [
       for (final x in store.get<List<dynamic>>('review', []))
         if (x is Map<String, dynamic>) ReviewCard.fromJson(x),
@@ -213,6 +229,15 @@ class GameController extends ChangeNotifier {
       for (final e in store.get<Map<String, dynamic>>('themeStat', {}).entries)
         e.key: [for (final v in e.value as List) (v as num).toInt()],
     };
+    cs
+      ..side = store.get<int>('csSide', RED)
+      ..cards = {
+        for (final e in store.get<Map<String, dynamic>>('course', {}).entries) e.key: Map<String, dynamic>.from(e.value as Map),
+      }
+      ..notes = Map<String, String>.from(store.get<Map<String, dynamic>>('courseNote', {}));
+    an
+      ..on = store.get<bool>('anOn', true)
+      ..ms = store.get<int>('anMs', 1000);
   }
 
   Future<void> init() async {
@@ -244,6 +269,8 @@ class GameController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _auto?.cancel();
+    an.timer?.cancel();
     tok++; // huỷ các tác vụ đang chờ (máy đáp, tự đi nước…)
     engine.dispose();
     online.dispose();
@@ -279,8 +306,12 @@ class GameController extends ChangeNotifier {
 
   // ---------- Tiện ích ----------
   List<String> histNames() => [for (final h in hist) h.name];
-  Pos get shownPos => view >= 0 ? hist[view].before : pos;
-  bool get flipped => userSide == BLACK;
+  Pos get shownPos => _setup?.pos ?? (view >= 0 ? hist[view].before : pos);
+  bool get flipped => (userSide == BLACK) != flip;
+  SetupState? get _setup => mode == Mode.analysis ? an.setup : null;
+
+  /// Bên được phép đi: phòng phân tích đi cả hai bên
+  int get _mySide => mode == Mode.analysis ? pos.side : userSide;
 
   List<BookMove>? proMoves(Pos p) => pro?.movesFor(p);
 
@@ -934,6 +965,7 @@ class GameController extends ChangeNotifier {
     result = null;
     hintsUsed = 0;
     lastScore = 0;
+    flip = false;
     moveSerial++;
     coach = Coach(
       'Bắt đầu ván mới',
@@ -1369,14 +1401,14 @@ class GameController extends ChangeNotifier {
   }
 
   bool get canUndo {
-    if (mode == Mode.online) return false;
+    if (mode == Mode.online || mode == Mode.course || mode == Mode.analysis) return false;
     if (mode == Mode.puzzle) return state != 'ai' && pzCur != null;
     if (mode == Mode.games) return gmGame != null && gmPly > 0 && state != 'ai';
     return hist.any((h) => h.by == 'user') && state != 'ai';
   }
 
   bool get canHint {
-    if (mode == Mode.online) return false;
+    if (mode == Mode.online || mode == Mode.course || mode == Mode.analysis) return false;
     if (mode == Mode.games) return gmGame != null && gmPly < gmMoves.length && state != 'ai' && state != 'user';
     if (mode == Mode.play) return state == 'user' && view < 0 && pos.side == userSide;
     return state == 'user' && view < 0;
@@ -1408,6 +1440,12 @@ class GameController extends ChangeNotifier {
   }
 
   String get statusText {
+    if (mode == Mode.course) {
+      if (cs.line == null) return 'Học khai cuộc';
+      if (cs.drill == null) return 'Nước ${cs.ply}/${cs.moves.length}';
+      return state == 'user' ? 'Luyện: đến lượt bạn (${sideName(cs.side)})' : 'Đối phương đang đi…';
+    }
+    if (mode == Mode.analysis) return an.setup != null ? 'Đang xếp thế cờ' : 'Phân tích · nước ${an.ply}/${an.line.length}';
     if (mode == Mode.online) {
       if (view >= 0) return 'Đang xem lại nước ${view + 1}';
       if (online.room == null) return 'Chơi online';
@@ -1478,10 +1516,14 @@ class GameController extends ChangeNotifier {
     return arrows;
   }
 
-  HistEntry? get lastMove => view >= 0 || hist.isEmpty ? null : hist.last;
+  HistEntry? get lastMove => view >= 0 || _setup != null || hist.isEmpty ? null : hist.last;
 
   // ---------- Thao tác trên bàn cờ ----------
   void tapSquare(int sq) {
+    if (_setup != null) {
+      if (sq >= 0) _setupTap(sq);
+      return;
+    }
     if (view >= 0) {
       view = -1;
       _render();
@@ -1498,6 +1540,10 @@ class GameController extends ChangeNotifier {
           _onGuessMove(m);
         } else if (mode == Mode.online) {
           _olMove(m);
+        } else if (mode == Mode.course) {
+          _onCourseMove(m);
+        } else if (mode == Mode.analysis) {
+          anMove(m);
         } else if (drill != null) {
           _onDrillMove(m);
         } else {
@@ -1506,7 +1552,7 @@ class GameController extends ChangeNotifier {
         return;
       }
     }
-    if (p != 0 && sgn(p) == userSide) {
+    if (p != 0 && sgn(p) == _mySide) {
       selected = sq == selected ? -1 : sq;
       if (selected >= 0) _fx('select');
     } else {
@@ -1516,7 +1562,7 @@ class GameController extends ChangeNotifier {
   }
 
   List<int> get selectedDests {
-    if (selected < 0 || view >= 0) return const [];
+    if (selected < 0 || view >= 0 || _setup != null) return const [];
     return [
       for (final m in pos.legalMoves())
         if ((m & 127) == selected) m >> 7,
@@ -1524,6 +1570,7 @@ class GameController extends ChangeNotifier {
   }
 
   void tapMoveInList(int i) {
+    if (mode == Mode.course || mode == Mode.analysis) return navGo(i + 1);
     if (mode == Mode.games) {
       if (state != 'ai') {
         gmGuess = false;
@@ -1573,13 +1620,17 @@ class GameController extends ChangeNotifier {
   }
 
   List<int> get hanging {
-    final userTurn = state == 'user' && view < 0;
-    return opt.threats && userTurn ? hangingSet(shownPos, userSide) : const [];
+    final userTurn = state == 'user' && view < 0 && _setup == null;
+    return opt.threats && userTurn ? hangingSet(shownPos, _mySide) : const [];
   }
 
   Future<void> setMode(Mode m) async {
     if (_mode == m) return;
     if (_mode == Mode.online) online.close(); // ván online vẫn tiếp tục trên máy chủ; quay lại tab sẽ vào lại
+    _auto?.cancel();
+    _auto = null;
+    an.timer?.cancel();
+    flip = false;
     tok++;
     engine.reset();
     _mode = m;
@@ -1596,6 +1647,10 @@ class GameController extends ChangeNotifier {
       await _gmEnter();
     } else if (m == Mode.online) {
       _olEnter();
+    } else if (m == Mode.course) {
+      await _csEnter();
+    } else if (m == Mode.analysis) {
+      _anEnter();
     } else {
       userSide = store.get<int>('side', RED);
       if (!_restore()) newGame();
@@ -1683,8 +1738,9 @@ class GameController extends ChangeNotifier {
     _updateReviewCount();
   }
 
-  String fmtDue(ReviewCard c) {
-    final d = ((c.due - _now()) / _day).ceil();
+  String fmtDue(ReviewCard c) => fmtDueAt(c.due);
+  String fmtDueAt(int due) {
+    final d = ((due - _now()) / _day).ceil();
     return d <= 0 ? 'đến hạn ôn' : 'ôn lại sau $d ngày';
   }
 

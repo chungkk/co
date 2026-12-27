@@ -54,7 +54,7 @@ class AppCard extends StatelessWidget {
   }
 }
 
-TextStyle _small(BuildContext c) => TextStyle(fontSize: 12, color: c.pal.muted);
+TextStyle smallStyle(BuildContext c) => TextStyle(fontSize: 12, color: c.pal.muted);
 
 // ---------- Thầy ----------
 class CoachCard extends StatelessWidget {
@@ -93,6 +93,14 @@ class CoachCard extends StatelessWidget {
     if (g.mode == Mode.games && c.gmNext) {
       buttons.add(AppButton(label: 'Tiếp tục →', primary: true, compact: true, onPressed: g.gmNext));
     }
+    if (g.mode == Mode.course && g.cs.drill != null) {
+      buttons.add(AppButton(label: 'Gợi ý', icon: Icons.lightbulb_outline, primary: true, compact: true, onPressed: g.state == 'user' ? g.csHint : null));
+      buttons.add(AppButton(label: 'Dừng luyện', compact: true, onPressed: g.csStop));
+    }
+    if (g.mode == Mode.course && c.csDone) {
+      buttons.add(AppButton(label: 'Luyện lại', primary: true, compact: true, onPressed: g.csStart));
+      buttons.add(AppButton(label: 'Biến tiếp theo →', compact: true, onPressed: g.csNext));
+    }
     if (g.view >= 0) buttons.add(AppButton(label: '← Về ván đang chơi', compact: true, onPressed: g.exitView));
 
     return AnimatedContainer(
@@ -124,7 +132,7 @@ class CoachCard extends StatelessWidget {
                       style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15.5, color: titleColor),
                     ),
                     const SizedBox(height: 6),
-                    if (c.busy) const _Dots(),
+                    if (c.busy) const BusyDots(),
                     for (final l in c.lines)
                       Padding(
                         padding: const EdgeInsets.symmetric(vertical: 3),
@@ -164,13 +172,13 @@ class CoachCard extends StatelessWidget {
   }
 }
 
-class _Dots extends StatefulWidget {
-  const _Dots();
+class BusyDots extends StatefulWidget {
+  const BusyDots({super.key});
   @override
-  State<_Dots> createState() => _DotsState();
+  State<BusyDots> createState() => _DotsState();
 }
 
-class _DotsState extends State<_Dots> with SingleTickerProviderStateMixin {
+class _DotsState extends State<BusyDots> with SingleTickerProviderStateMixin {
   late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1000))..repeat();
   @override
   void dispose() {
@@ -228,17 +236,17 @@ class ProBookCard extends StatelessWidget {
       );
     }
     if (g.pro == null) {
-      children.add(Text('Đang tải dữ liệu…', style: _small(context)));
+      children.add(Text('Đang tải dữ liệu…', style: smallStyle(context)));
     } else if (g.drill != null && g.view < 0 && g.state == 'user') {
-      children.add(Text('Đang luyện: hãy tự nhớ nước đại sư hay đi. Bấm "Gợi ý" nếu cần.', style: _small(context)));
+      children.add(Text('Đang luyện: hãy tự nhớ nước đại sư hay đi. Bấm "Gợi ý" nếu cần.', style: smallStyle(context)));
     } else if (pm == null || pm.isEmpty) {
-      if (g.hist.isNotEmpty) children.add(Text('Thế cờ này đã ra khỏi sách khai cuộc. Từ đây hãy tự tính toán!', style: _small(context)));
+      if (g.hist.isNotEmpty) children.add(Text('Thế cờ này đã ra khỏi sách khai cuộc. Từ đây hãy tự tính toán!', style: smallStyle(context)));
     } else {
       final tot = pm.fold<int>(0, (s, x) => s + x.n), red = pos.side == RED;
       children.add(
         Padding(
           padding: const EdgeInsets.only(bottom: 4),
-          child: Text('${fmtInt(tot)} ván đại sư đến thế này. Chạm một nước để xem trên bàn cờ.', style: _small(context)),
+          child: Text('${fmtInt(tot)} ván đại sư đến thế này. Chạm một nước để xem trên bàn cờ.', style: smallStyle(context)),
         ),
       );
       for (final x in pm.take(6)) {
@@ -316,7 +324,7 @@ class ProBookCard extends StatelessWidget {
                 ignoring: g.drill != null,
                 child: Opacity(
                   opacity: g.drill != null ? 0.5 : 1,
-                  child: _SelectField(text: GameController.drillOps[g.drillOp].name, onTap: () => _pickOpening(context)),
+                  child: SelectField(text: GameController.drillOps[g.drillOp].name, onTap: () => _pickOpening(context)),
                 ),
               ),
             ),
@@ -332,7 +340,7 @@ class ProBookCard extends StatelessWidget {
     );
     return AppCard(
       title: 'Khai cuộc đại sư',
-      trailing: Text('từ ${fmtInt(g.pro?.games ?? 104186)} ván giải đấu', style: _small(context)),
+      trailing: Text('từ ${fmtInt(g.pro?.games ?? 104186)} ván giải đấu', style: smallStyle(context)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
     );
   }
@@ -454,12 +462,12 @@ class PuzzleCard extends StatelessWidget {
       title: 'Bài tập',
       trailing: Text(
         col.review ? '${items.length - g.solvedCount} thẻ đến hạn / ${items.length}' : 'Đã giải ${g.solvedCount}/${items.length}',
-        style: _small(context),
+        style: smallStyle(context),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _SelectField(text: '${col.title} (${items.length})', onTap: () => _pickCollection(context)),
+          SelectField(text: '${col.title} (${items.length})', onTap: () => _pickCollection(context)),
           const SizedBox(height: 8),
           Row(
             children: [
@@ -483,7 +491,7 @@ class PuzzleCard extends StatelessWidget {
           if (weak.isNotEmpty) ...[
             Padding(
               padding: const EdgeInsets.only(top: 8, bottom: 6),
-              child: Text('Chủ đề cần luyện (giải đúng ngay lần đầu):', style: _small(context)),
+              child: Text('Chủ đề cần luyện (giải đúng ngay lần đầu):', style: smallStyle(context)),
             ),
             Wrap(
               spacing: 6,
@@ -571,10 +579,10 @@ class _PzChip extends StatelessWidget {
   }
 }
 
-class _SelectField extends StatelessWidget {
+class SelectField extends StatelessWidget {
   final String text;
   final VoidCallback onTap;
-  const _SelectField({required this.text, required this.onTap});
+  const SelectField({super.key, required this.text, required this.onTap});
   @override
   Widget build(BuildContext context) {
     final pal = context.pal;
@@ -639,7 +647,7 @@ Future<void> showPickerSheet<T>(
                 final on = v == selected;
                 return ListTile(
                   title: Text(t, style: TextStyle(fontWeight: on ? FontWeight.w700 : FontWeight.w500)),
-                  subtitle: Text(sub, style: _small(c)),
+                  subtitle: Text(sub, style: smallStyle(c)),
                   trailing: on ? Icon(Icons.check, color: c.pal.accent) : null,
                   onTap: () {
                     Navigator.pop(c);
@@ -671,13 +679,13 @@ class GamesCard extends StatelessWidget {
       );
     return AppCard(
       title: 'Ván đại sư',
-      trailing: Text('${g.gmPly}/${g.gmMoves.length}', style: _small(context)),
+      trailing: Text('${g.gmPly}/${g.gmMoves.length}', style: smallStyle(context)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _SelectField(text: '${col.title} (${col.games.length})', onTap: () => _pickCollection(context)),
+          SelectField(text: '${col.title} (${col.games.length})', onTap: () => _pickCollection(context)),
           const SizedBox(height: 8),
-          _SelectField(text: 'Ván ${g.gmGi + 1}. ${game.r ?? '?'} – ${game.b ?? '?'}', onTap: () => _pickGame(context)),
+          SelectField(text: 'Ván ${g.gmGi + 1}. ${game.r ?? '?'} – ${game.b ?? '?'}', onTap: () => _pickGame(context)),
           const SizedBox(height: 8),
           Row(
             children: [
@@ -711,7 +719,7 @@ class GamesCard extends StatelessWidget {
               dense: true,
               contentPadding: const EdgeInsets.symmetric(horizontal: 4),
               title: const Text('Chỉ hỏi nước then chốt', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
-              subtitle: Text('Khi luyện đoán nước: tự đi các nước thường, chỉ dừng ở thế có một nước tốt rõ rệt', style: _small(context)),
+              subtitle: Text('Khi luyện đoán nước: tự đi các nước thường, chỉ dừng ở thế có một nước tốt rõ rệt', style: smallStyle(context)),
               value: g.gmKeyOnly,
               onChanged: g.state == 'ai' ? null : (_) => g.gmToggleKey(),
             ),
@@ -813,7 +821,7 @@ class _GamePickerState extends State<_GamePicker> {
           ),
           Expanded(
             child: rows.isEmpty
-                ? Center(child: Text('Không có ván phù hợp.', style: _small(context)))
+                ? Center(child: Text('Không có ván phù hợp.', style: smallStyle(context)))
                 : ListView.builder(
                     controller: sc,
                     itemCount: rows.length,
@@ -828,7 +836,7 @@ class _GamePickerState extends State<_GamePicker> {
                           '${i + 1}. $label',
                           style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14, color: pal.ink),
                         ),
-                        subtitle: sub.isEmpty ? null : Text(sub, style: _small(c)),
+                        subtitle: sub.isEmpty ? null : Text(sub, style: smallStyle(c)),
                         onTap: () {
                           Navigator.pop(c);
                           g.gmLoad(i);
@@ -851,13 +859,23 @@ class MovesCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final pal = context.pal;
-    final h = g.hist;
+    final h = g.hist, full = g.fullLine;
+    // Đen đi trước (thế cờ tự xếp): ô đầu tiên để trống
+    final off = full != null && full.blackFirst ? 1 : 0;
+    final count = (full?.moves.length ?? h.length) + off;
     final rows = <Widget>[];
     Widget cell(int j) {
-      if (j >= h.length) return const Expanded(child: SizedBox());
-      final e = h[j];
-      final on = g.mode == Mode.games ? j == g.gmPly - 1 : g.view == j;
-      final c = e.by == 'user' ? e.cls : null;
+      j -= off;
+      if (j < 0) return Expanded(child: Text('  …', style: TextStyle(color: pal.muted)));
+      if (j >= count - off) return const Expanded(child: SizedBox());
+      final e = full == null ? h[j] : null;
+      final name = e?.name ?? '${full!.moves[j].$1}${full.moves[j].$2 ? ' ⑂' : ''}';
+      final on = full != null
+          ? j == full.at - 1
+          : g.mode == Mode.games
+          ? j == g.gmPly - 1
+          : g.view == j;
+      final c = e?.by == 'user' ? e!.cls : null;
       return Expanded(
         child: InkWell(
           borderRadius: BorderRadius.circular(6),
@@ -874,10 +892,10 @@ class MovesCard extends StatelessWidget {
                 if (c != null) ...[_Badge(c), const SizedBox(width: 4)],
                 Flexible(
                   child: Text(
-                    e.name,
+                    name,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 13.5, color: e.by == 'ai' && g.mode == Mode.play ? pal.muted : pal.ink),
+                    style: TextStyle(fontSize: 13.5, color: e?.by == 'ai' && g.mode == Mode.play ? pal.muted : pal.ink),
                   ),
                 ),
               ],
@@ -887,7 +905,7 @@ class MovesCard extends StatelessWidget {
       );
     }
 
-    for (var i = 0; i < h.length; i += 2) {
+    for (var i = 0; i < count; i += 2) {
       rows.add(
         Row(
           children: [
@@ -909,7 +927,7 @@ class MovesCard extends StatelessWidget {
     }
     return AppCard(
       title: 'Nước đi',
-      trailing: Text(g.mode == Mode.games ? 'chạm để tới nước đó' : 'chạm vào nước để xem lại', style: _small(context)),
+      trailing: Text(g.mode == Mode.games || full != null ? 'chạm để tới nước đó' : 'chạm vào nước để xem lại', style: smallStyle(context)),
       child: rows.isEmpty
           ? Text('Chưa có nước nào.', style: TextStyle(color: pal.muted))
           : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: rows),
@@ -998,7 +1016,7 @@ class _ImportCardState extends State<ImportCard> {
           Text(
             'Dán FEN, biên bản nước đi (Pháo 2 bình 5…, P2-5…, C2.5…, 炮二平五…) hoặc FEN kèm nước đi. '
             'Sau đó đánh tiếp với máy hoặc bấm "Phân tích ván" để thầy chấm từng nước.',
-            style: _small(context),
+            style: smallStyle(context),
           ),
           const SizedBox(height: 8),
           TextField(
@@ -1019,7 +1037,7 @@ class _ImportCardState extends State<ImportCard> {
           Row(
             children: [
               Expanded(
-                child: _SelectField(
+                child: SelectField(
                   text: 'Tôi cầm: ${sides.firstWhere((x) => x.$1 == _side).$2}',
                   onTap: () => showPickerSheet<int>(
                     context,
@@ -1104,7 +1122,7 @@ class _OnlineCardState extends State<OnlineCard> {
     String k(int s) => s == RED ? 'r' : 'b';
     final children = <Widget>[];
     if (st == null) {
-      children.add(Text('Đang vào phòng ${o.room}…', style: _small(context)));
+      children.add(Text('Đang vào phòng ${o.room}…', style: smallStyle(context)));
     } else {
       final bottom = g.olSide != 0 ? g.olSide : RED;
       for (final side in [-bottom, bottom]) {
@@ -1242,7 +1260,7 @@ class _OnlineCardState extends State<OnlineCard> {
       title: 'Chơi online',
       trailing: st == null
           ? null
-          : Text('Phòng ${st['room']} · ${st['tc']}${(st['watchers'] as int? ?? 0) > 0 ? ' · ${st['watchers']} người xem' : ''}', style: _small(context)),
+          : Text('Phòng ${st['room']} · ${st['tc']}${(st['watchers'] as int? ?? 0) > 0 ? ' · ${st['watchers']} người xem' : ''}', style: smallStyle(context)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
     );
   }
@@ -1263,7 +1281,7 @@ class _OnlineCardState extends State<OnlineCard> {
         children: [
           TextField(controller: _name, maxLength: 20, decoration: deco('Tên của bạn (để trống: tự đặt "Khách…")').copyWith(counterText: '')),
           const SizedBox(height: 8),
-          _SelectField(
+          SelectField(
             text: 'Thời gian: ${onlineTcLabels[g.olTc]}',
             onTap: () => showPickerSheet<String>(
               context,
@@ -1298,7 +1316,7 @@ class _OnlineCardState extends State<OnlineCard> {
             Padding(padding: const EdgeInsets.only(top: 6), child: Text(o.err, style: TextStyle(fontSize: 12.5, color: pal.forCls('mistake')))),
           Padding(
             padding: const EdgeInsets.only(top: 8),
-            child: Text('Không cần tài khoản. Chơi được với người dùng trang co.halle.biz.', style: _small(context)),
+            child: Text('Không cần tài khoản. Chơi được với người dùng trang co.halle.biz.', style: smallStyle(context)),
           ),
         ],
       ),

@@ -8,6 +8,7 @@ import '../game/constants.dart';
 import '../game/controller.dart';
 import 'board.dart';
 import 'panels.dart';
+import 'study.dart';
 import 'theme.dart';
 
 class HomePage extends StatelessWidget {
@@ -38,6 +39,8 @@ class HomePage extends StatelessWidget {
                           Mode.puzzle => 'Bài tập sát cục',
                           Mode.games => 'Ván đại sư',
                           Mode.online => 'Chơi online với người khác',
+                          Mode.course => 'Học khai cuộc',
+                          Mode.analysis => 'Phòng phân tích',
                         },
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -83,9 +86,11 @@ class HomePage extends StatelessWidget {
   }
 
   static const _dest = [
-    (Icons.sports_esports_outlined, Icons.sports_esports, 'Đấu với máy'),
+    (Icons.sports_esports_outlined, Icons.sports_esports, 'Đấu máy'),
+    (Icons.school_outlined, Icons.school, 'Khai cuộc'),
     (Icons.extension_outlined, Icons.extension, 'Sát cục'),
-    (Icons.menu_book_outlined, Icons.menu_book, 'Ván đại sư'),
+    (Icons.menu_book_outlined, Icons.menu_book, 'Đại sư'),
+    (Icons.manage_search_outlined, Icons.manage_search, 'Phân tích'),
     (Icons.public_outlined, Icons.public, 'Online'),
   ];
 
@@ -104,6 +109,7 @@ class HomePage extends StatelessWidget {
       minExtendedWidth: 200,
       selectedIndex: g.mode.index,
       onDestinationSelected: (i) => g.setMode(Mode.values[i]),
+      scrollable: true, // iPhone ngang thấp hơn 6 mục
       labelType: extended ? NavigationRailLabelType.none : NavigationRailLabelType.all,
       indicatorColor: pal.accent.withValues(alpha: 0.15),
       selectedLabelTextStyle: TextStyle(fontFamily: kFont, fontSize: 13, fontWeight: FontWeight.w700, color: pal.ink),
@@ -112,15 +118,18 @@ class HomePage extends StatelessWidget {
     );
   }
 
+  bool get _hasEval => g.mode == Mode.play || (g.mode == Mode.analysis && g.an.on && g.an.setup == null);
+
   Widget _boardBlock({required double maxWidth}) => ConstrainedBox(
     constraints: BoxConstraints(maxWidth: maxWidth),
     child: Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         BoardView(g: g),
-        if (g.mode == Mode.play)
+        NavBar(g: g),
+        if (_hasEval)
           Padding(
-            padding: const EdgeInsets.only(top: 8),
+            padding: const EdgeInsets.only(top: 2),
             child: EvalBar(g: g),
           ),
       ],
@@ -132,7 +141,8 @@ class HomePage extends StatelessWidget {
     padding: const EdgeInsets.fromLTRB(10, 0, 10, 24),
     children: [
       if (g.mode == Mode.play) PlayControls(g: g),
-      _boardBlock(maxWidth: double.infinity),
+      // đang xếp thế cờ: thu bàn lại để thấy cả hai hàng quân chọn
+      Center(child: _boardBlock(maxWidth: g.mode == Mode.analysis && g.an.setup != null ? 330 : double.infinity)),
       const SizedBox(height: 10),
       ..._controls(),
       const SizedBox(height: 12),
@@ -142,7 +152,7 @@ class HomePage extends StatelessWidget {
 
   // iPad dọc: bàn cờ lớn ở giữa, bên dưới chia hai cột
   Widget _tabletPortrait(BuildContext context, double w, double h) {
-    final boardW = math.min(math.min(w - 48, 680.0), (h - 380) * 900 / 1100);
+    final boardW = math.min(math.min(w - 48, 680.0), (h - 420) * 900 / 1100);
     return ListView(
       padding: const EdgeInsets.fromLTRB(24, 4, 24, 32),
       children: [
@@ -174,7 +184,7 @@ class HomePage extends StatelessWidget {
   Widget _landscape(BuildContext context, double w, double h) {
     final extended = w >= 1200;
     final railW = extended ? 200.0 : 96.0;
-    final evalH = g.mode == Mode.play ? 30.0 : 0.0;
+    final evalH = NavBar.height + (_hasEval ? 24.0 : 0.0);
     var boardW = (h - 24 - evalH) * 900 / 1100;
     final panelW = (w - railW - boardW - 48).clamp(0.0, 520.0);
     if (panelW < 340) boardW = math.max(240, w - railW - 340 - 48);
@@ -215,7 +225,8 @@ class HomePage extends StatelessWidget {
   List<Widget> _controls() => [
     StatusLine(g: g),
     const SizedBox(height: 8),
-    if (g.mode != Mode.online) ...[ActionButtons(g: g), const SizedBox(height: 12)], // không gợi ý khi chơi online
+    if (const [Mode.play, Mode.puzzle, Mode.games].contains(g.mode)) ...[ActionButtons(g: g), const SizedBox(height: 12)], // không gợi ý khi chơi online
+    if (g.mode == Mode.analysis) ...[AnalysisCard(g: g), const SizedBox(height: 12)], // kết quả máy phải thấy ngay dưới bàn cờ
     CoachCard(g: g),
     if (g.mode == Mode.online) ...[const SizedBox(height: 12), OnlineCard(g: g)],
   ];
@@ -224,7 +235,8 @@ class HomePage extends StatelessWidget {
     if (g.mode == Mode.play) ProBookCard(g: g),
     if (g.mode == Mode.puzzle) PuzzleCard(g: g),
     if (g.mode == Mode.games) GamesCard(g: g),
-    const SizedBox(height: 12),
+    if (g.mode == Mode.course) CourseCard(g: g),
+    if (g.mode != Mode.analysis && g.mode != Mode.online) const SizedBox(height: 12),
     MovesCard(g: g),
     const SizedBox(height: 12),
     if (g.mode == Mode.play) ...[ImportCard(g: g), const SizedBox(height: 12)],
@@ -362,9 +374,22 @@ class EvalBar extends StatelessWidget {
     final pal = context.pal;
     var s = g.lastScore;
     if (g.result != null) s = g.result!.winner == 0 ? 0 : (g.result!.winner == g.userSide ? MATE : -MATE);
+    final analysis = g.mode == Mode.analysis;
+    final busy = analysis && (g.an.setup != null || (g.an.res == null && g.pos.legalMoves().isNotEmpty));
+    if (analysis) {
+      // theo phía Đỏ
+      final r = g.an.res;
+      s = busy ? 0 : (r == null || r.multi.isEmpty ? -MATE : r.multi[0].score) * g.pos.side;
+    }
     final cs = clampS(s);
     final frac = 0.5 + 0.5 * _tanh(cs / 600);
-    final text = s.abs() > MATE - 500
+    final text = busy
+        ? '…'
+        : analysis
+        ? (cs.abs() < 40
+              ? 'Cân bằng'
+              : '${s > 0 ? 'Đỏ' : 'Đen'} ${s.abs() > MATE - 500 ? (g.an.res == null ? 'thắng' : 'sắp thắng') : 'ưu thế ${(cs.abs() / 100).toStringAsFixed(1)}'}')
+        : s.abs() > MATE - 500
         ? (s > 0 ? 'Bạn sắp thắng' : 'Bạn sắp thua')
         : cs.abs() < 40
         ? 'Cân bằng'
@@ -477,7 +502,7 @@ class ActionButtons extends StatelessWidget {
     final (sLabel, sIcon) = switch (g.mode) {
       Mode.puzzle => ('Làm lại bài', Icons.replay),
       Mode.games => ('Lùi', Icons.chevron_left),
-      Mode.play || Mode.online => ('Đi lại', Icons.undo),
+      _ => ('Đi lại', Icons.undo),
     };
     final primary = AppButton(
       label: pLabel,
@@ -607,6 +632,7 @@ Future<void> showSettings(BuildContext context, GameController g) {
                 tog('Viền đỏ quân của tôi đang bị đe dọa', g.opt.threats, (v) => g.setOptions(threats: v)),
                 tog('Quân cờ chữ Hán', g.opt.han, (v) => g.setOptions(hanChars: v), sub: 'Tắt: dùng chữ Việt X, M, P…'),
                 tog('Âm thanh và rung', g.opt.sound, (v) => g.setOptions(sound: v)),
+                BackupTile(g: g),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
                   child: Text(

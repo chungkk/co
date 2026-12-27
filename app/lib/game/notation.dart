@@ -120,6 +120,41 @@ String? checkFen(String fen) {
   return null;
 }
 
+const _maxOf = {'k': 1, 'a': 2, 'b': 2, 'n': 2, 'r': 2, 'c': 2, 'p': 5};
+const _pieceOf = {'k': 'Tướng', 'a': 'Sĩ', 'b': 'Tượng', 'n': 'Mã', 'r': 'Xe', 'c': 'Pháo', 'p': 'Tốt'};
+const _advisorAt = {'93', '95', '84', '73', '75'}, _elephantAt = {'92', '96', '70', '74', '78', '52', '56'};
+
+/// Thế cờ người dùng tự xếp: [checkFen] thêm số lượng quân và ô được phép đứng
+String? checkSetup(String fen) {
+  final rows = fen.trim().split(RegExp(r'\s+'))[0].split('/');
+  if (rows.length != 10) return 'FEN phải có 10 hàng.';
+  final cnt = <String, int>{};
+  for (var r = 0; r < 10; r++) {
+    var c = 0;
+    for (final ch in rows[r].split('')) {
+      final d = int.tryParse(ch);
+      if (d != null) {
+        c += d;
+        continue;
+      }
+      var low = ch.toLowerCase();
+      if (low == 'h') low = 'n';
+      if (low == 'e') low = 'b';
+      if (!_maxOf.containsKey(low)) return 'FEN có ký tự lạ: $ch';
+      final red = ch != ch.toLowerCase(), who = '${_pieceOf[low]} ${red ? 'Đỏ' : 'Đen'}';
+      final rr = red ? r : 9 - r, at = '$rr$c'; // hàng theo phía bên đó: 9 = hàng đáy của mình
+      final n = cnt.update('$low$red', (x) => x + 1, ifAbsent: () => 1);
+      if (n > _maxOf[low]!) return 'Quá nhiều quân $who (tối đa ${_maxOf[low]}).';
+      if (low == 'k' && (rr < 7 || c < 3 || c > 5)) return '$who phải ở trong cung.';
+      if (low == 'a' && !_advisorAt.contains(at)) return '$who chỉ đứng được ở 5 điểm trong cung.';
+      if (low == 'b' && !_elephantAt.contains(at)) return '$who chỉ đứng được ở 7 điểm bên phần sân của mình.';
+      if (low == 'p' && (rr > 6 || (rr > 4 && c.isOdd))) return '$who đứng ở ô không thể có.';
+      c++;
+    }
+  }
+  return checkFen(fen);
+}
+
 /// Đọc văn bản: FEN (tùy chọn) và/hoặc biên bản nước đi
 ImportResult parseImport(String text) {
   text = text.replaceAll('\r', '');

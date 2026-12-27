@@ -1,7 +1,7 @@
 name: co_tuong
 description: "Cờ Tướng: luyện cùng máy, có thầy chỉ nước"
 publish_to: 'none'
-version: 1.0.0+1
+version: 1.1.0+2
 
 environment:
   sdk: ^3.13.7
@@ -11,6 +11,8 @@ dependencies:
     sdk: flutter
   shared_preferences: ^2.3.0
   audioplayers: ^6.1.0
+  share_plus: ^13.3.1
+  file_selector: ^1.1.0
 
 dev_dependencies:
   flutter_test:
