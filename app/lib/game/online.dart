@@ -6,6 +6,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
+import '../engine/engine.dart' show rules;
+
 const onlineTcs = ['3+2', '5+3', '10+5', '15+10', '30+0'];
 const onlineTcLabels = {'3+2': '3 + 2 (chớp)', '5+3': '5 + 3 (nhanh)', '10+5': '10 + 5', '15+10': '15 + 10', '30+0': '30 phút'};
 const onlineReason = {
@@ -16,6 +18,9 @@ const onlineReason = {
   'agreement': 'hai bên thỏa thuận hòa',
   'repetition': 'lặp lại thế cờ 3 lần',
   'length': 'ván cờ quá dài',
+  'fifty': '50 nước không ăn quân, không đi Tốt',
+  'material': 'không bên nào đủ quân chiếu bí',
+  'bare': 'hết giờ nhưng đối phương chỉ còn Vua',
 };
 
 String _randToken() {
@@ -33,6 +38,7 @@ class OnlineClient {
   final void Function() onChange;
   final void Function(String? room) saveRoom;
   String token;
+  final String game = rules.id;
   String? room;
 
   /// Trạng thái ván gần nhất từ máy chủ, và thời điểm nhận (để đồng hồ chạy tiếp)
@@ -60,7 +66,7 @@ class OnlineClient {
     try {
       final req = await _client.postUrl(base.resolve(path)).timeout(const Duration(seconds: 10));
       req.headers.contentType = ContentType.json;
-      req.write(jsonEncode({'token': token, ...body}));
+      req.write(jsonEncode({'token': token, 'game': game, ...body}));
       final res = await req.close().timeout(const Duration(seconds: 10));
       final text = await res.transform(utf8.decoder).join();
       Map<String, dynamic> d = {};

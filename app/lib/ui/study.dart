@@ -10,6 +10,8 @@ import '../data/data.dart';
 import '../engine/engine.dart';
 import '../game/analysis.dart';
 import '../game/controller.dart';
+import '../game/game_def.dart';
+import 'board.dart';
 import 'home.dart';
 import 'panels.dart';
 import 'theme.dart';
@@ -156,9 +158,9 @@ class CourseCard extends StatelessWidget {
           const SizedBox(height: 10),
           SegmentedButton<int>(
             showSelectedIcon: false,
-            segments: const [
-              ButtonSegment(value: RED, label: Text('Luyện bên Đỏ')),
-              ButtonSegment(value: BLACK, label: Text('Luyện bên Đen')),
+            segments: [
+              ButtonSegment(value: RED, label: Text('Luyện bên ${game.red}')),
+              ButtonSegment(value: BLACK, label: Text('Luyện bên ${game.black}')),
             ],
             selected: {cs.side},
             onSelectionChanged: (s) => g.csSetSide(s.first),
@@ -294,7 +296,7 @@ class AnalysisCard extends StatelessWidget {
     final an = g.an, pal = context.pal;
     if (an.root == null) return const SizedBox.shrink();
     if (an.setup != null) return _SetupCard(g: g);
-    final over = g.pos.legalMoves().isEmpty, kids = an.at.kids;
+    final over = endScore(g.pos) != null, kids = an.at.kids;
     return AppCard(
       title: 'Máy phân tích',
       trailing: Row(
@@ -331,7 +333,7 @@ class AnalysisCard extends StatelessWidget {
                       Padding(
                         padding: const EdgeInsets.only(top: 4, bottom: 8),
                         child: Text(
-                          '${an.resRemote ? 'Pikafish' : 'Engine trong app'} · độ sâu ${an.res!.depth} · điểm dương: Đỏ hơn, âm: Đen hơn (đơn vị: Tốt).',
+                          '${an.resRemote ? game.engineName : 'Engine trong app'} · độ sâu ${an.res!.depth} · điểm dương: ${game.red} hơn, âm: ${game.black} hơn (đơn vị: Tốt).',
                           style: smallStyle(context),
                         ),
                       ),
@@ -456,7 +458,7 @@ class _AnImportState extends State<_AnImport> {
   }
 
   Future<void> _copy() async {
-    await Clipboard.setData(ClipboardData(text: widget.g.pos.toFen()));
+    await Clipboard.setData(ClipboardData(text: game.fenText(widget.g.pos.toFen())));
     if (mounted) setState(() => _msg = 'Đã chép FEN.');
   }
 
@@ -517,23 +519,12 @@ class _SetupCard extends StatelessWidget {
             aspectRatio: 1,
             child: Container(
               margin: const EdgeInsets.all(2),
-              alignment: Alignment.center,
               decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: kPieceBg,
-                border: Border.all(color: u.tool == p ? kArrowBest : kPieceEdge, width: u.tool == p ? 4 : 2.5),
+                borderRadius: BorderRadius.circular(10),
+                color: game.id == 'vua' ? const Color(0xFFECD3A4) : null,
+                border: Border.all(color: u.tool == p ? kArrowBest : Colors.transparent, width: 3),
               ),
-              child: Text(
-                pieceLabel(p, g.opt.han),
-                textScaler: TextScaler.noScaling,
-                style: TextStyle(
-                  fontFamily: g.opt.han ? kHanFont : kFont,
-                  fontWeight: FontWeight.w700,
-                  fontSize: 19,
-                  height: 1.1,
-                  color: p > 0 ? kRed : kBlack,
-                ),
-              ),
+              child: LayoutBuilder(builder: (_, box) => PieceIcon(piece: p, size: box.maxWidth, look: g.opt.look)),
             ),
           ),
         ),
@@ -548,7 +539,7 @@ class _SetupCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          for (final s in const [1, -1]) Row(children: [for (final t in const [K, A, B, N, R, C, P]) piece(t * s)]),
+          for (final s in const [1, -1]) Row(children: [for (final t in game.setupPieces) piece(t * s)]),
           row(
             AppButton(label: 'Tẩy quân', compact: true, color: u.tool == 0 ? pal.cBest : null, onPressed: () => g.setupTool(0)),
             AppButton(label: '${sideName(u.pos.side)} đi trước ⇄', compact: true, onPressed: g.setupSide),
@@ -588,7 +579,7 @@ class _BackupTileState extends State<BackupTile> {
   }
 
   Future<void> _save(BuildContext c) async {
-    final ok = await shareFile(c, 'co-tuong-tien-do-${_today()}.json', widget.g.backupJson(), 'application/json');
+    final ok = await shareFile(c, 'co-${game.id}-tien-do-${_today()}.json', widget.g.backupJson(), 'application/json');
     if (!ok) _say('Không mở được bảng chia sẻ.');
   }
 
@@ -607,7 +598,7 @@ class _BackupTileState extends State<BackupTile> {
       return _say('Không đọc được file này.');
     }
     final b = widget.g.readBackup(text);
-    if (b == null) return _say('Đây không phải file sao lưu của Cờ Tướng.');
+    if (b == null) return _say('Đây không phải file sao lưu của môn ${game.title}.');
     if (!mounted) return;
     final d = b.saved?.toLocal();
     final yes = await confirmDialog(

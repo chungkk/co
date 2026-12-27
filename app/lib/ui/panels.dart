@@ -8,6 +8,7 @@ import '../engine/engine.dart';
 import '../game/analysis.dart';
 import '../game/constants.dart';
 import '../game/controller.dart';
+import '../game/game_def.dart';
 import '../game/online.dart';
 import 'home.dart';
 import 'theme.dart';
@@ -38,7 +39,7 @@ class AppCard extends StatelessWidget {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  Text(title!, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
+                  Text(say(title!), style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
                   const SizedBox(width: 8),
                   if (trailing != null)
                     Expanded(
@@ -128,7 +129,7 @@ class CoachCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      c.title,
+                      say(c.title),
                       style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15.5, color: titleColor),
                     ),
                     const SizedBox(height: 6),
@@ -136,7 +137,7 @@ class CoachCard extends StatelessWidget {
                     for (final l in c.lines)
                       Padding(
                         padding: const EdgeInsets.symmetric(vertical: 3),
-                        child: Text(l, style: const TextStyle(fontSize: 14.5, height: 1.45)),
+                        child: Text(say(l), style: const TextStyle(fontSize: 14.5, height: 1.45)),
                       ),
                     if (c.opening != null)
                       Container(
@@ -150,7 +151,7 @@ class CoachCard extends StatelessWidget {
                                 text: 'Khai cuộc: ${c.opening!.name}',
                                 style: const TextStyle(fontWeight: FontWeight.w700),
                               ),
-                              if (c.opening!.tip != null) TextSpan(text: '\n${c.opening!.tip}'),
+                              if (c.opening!.tip != null) TextSpan(text: '\n${say(c.opening!.tip!)}'),
                             ],
                           ),
                           style: const TextStyle(fontSize: 13.5),
@@ -238,7 +239,7 @@ class ProBookCard extends StatelessWidget {
     if (g.pro == null) {
       children.add(Text('Đang tải dữ liệu…', style: smallStyle(context)));
     } else if (g.drill != null && g.view < 0 && g.state == 'user') {
-      children.add(Text('Đang luyện: hãy tự nhớ nước đại sư hay đi. Bấm "Gợi ý" nếu cần.', style: smallStyle(context)));
+      children.add(Text(say('Đang luyện: hãy tự nhớ nước đại sư hay đi. Bấm "Gợi ý" nếu cần.'), style: smallStyle(context)));
     } else if (pm == null || pm.isEmpty) {
       if (g.hist.isNotEmpty) children.add(Text('Thế cờ này đã ra khỏi sách khai cuộc. Từ đây hãy tự tính toán!', style: smallStyle(context)));
     } else {
@@ -246,7 +247,7 @@ class ProBookCard extends StatelessWidget {
       children.add(
         Padding(
           padding: const EdgeInsets.only(bottom: 4),
-          child: Text('${fmtInt(tot)} ván đại sư đến thế này. Chạm một nước để xem trên bàn cờ.', style: smallStyle(context)),
+          child: Text(say('${fmtInt(tot)} ván đại sư đến thế này. Chạm một nước để xem trên bàn cờ.'), style: smallStyle(context)),
         ),
       );
       for (final x in pm.take(6)) {
@@ -298,11 +299,11 @@ class ProBookCard extends StatelessWidget {
           padding: const EdgeInsets.only(top: 6),
           child: Row(
             children: [
-              _legend(context, kRed, 'Đỏ thắng'),
+              _legend(context, _redWin, '${game.red} thắng'),
               const SizedBox(width: 12),
               _legend(context, const Color(0xFFB9AB96), 'Hòa'),
               const SizedBox(width: 12),
-              _legend(context, pal.blackWin, 'Đen thắng'),
+              _legend(context, pal.blackWin, '${game.black} thắng'),
             ],
           ),
         ),
@@ -324,7 +325,7 @@ class ProBookCard extends StatelessWidget {
                 ignoring: g.drill != null,
                 child: Opacity(
                   opacity: g.drill != null ? 0.5 : 1,
-                  child: SelectField(text: GameController.drillOps[g.drillOp].name, onTap: () => _pickOpening(context)),
+                  child: SelectField(text: g.drillOps[g.drillOp].name, onTap: () => _pickOpening(context)),
                 ),
               ),
             ),
@@ -340,7 +341,7 @@ class ProBookCard extends StatelessWidget {
     );
     return AppCard(
       title: 'Khai cuộc đại sư',
-      trailing: Text('từ ${fmtInt(g.pro?.games ?? 104186)} ván giải đấu', style: smallStyle(context)),
+      trailing: Text('từ ${fmtInt(g.pro?.games ?? game.bookGames)} ván giải đấu', style: smallStyle(context)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
     );
   }
@@ -350,8 +351,8 @@ class ProBookCard extends StatelessWidget {
       context,
       title: 'Khai cuộc muốn luyện',
       items: [
-        for (var i = 0; i < GameController.drillOps.length; i++)
-          (i, GameController.drillOps[i].name, GameController.drillOps[i].seq.join(', ')),
+        for (var i = 0; i < g.drillOps.length; i++)
+          (i, g.drillOps[i].name, g.drillOps[i].seq.join(', ')),
       ],
       selected: g.drillOp,
       onPick: g.setDrillOp,
@@ -390,6 +391,9 @@ class ProBookCard extends StatelessWidget {
   );
 }
 
+/// Màu bên đi trước ở thanh thắng/hòa/thua: quân Trắng cần màu sáng
+Color get _redWin => game.id == 'vua' ? const Color(0xFFF3E6CC) : kRed;
+
 class _WdlBar extends StatelessWidget {
   final double r, d, b;
   const _WdlBar(this.r, this.d, this.b);
@@ -407,7 +411,7 @@ class _WdlBar extends StatelessWidget {
             if (f(r) > 0)
               Expanded(
                 flex: f(r),
-                child: Container(color: kRed),
+                child: Container(color: _redWin),
               ),
             if (f(d) > 0)
               Expanded(
@@ -454,7 +458,8 @@ class PuzzleCard extends StatelessWidget {
         byN.putIfAbsent(items[i].n, () => []).add(i);
       }
       for (final n in byN.keys.toList()..sort()) {
-        groups.add(('CHIẾU BÍ $n NƯỚC · ${byN[n]!.length} BÀI', byN[n]!));
+        final mate = byN[n]!.any((i) => !items[i].win);
+        groups.add(('${mate ? 'CHIẾU BÍ' : 'LỜI GIẢI'} $n NƯỚC · ${byN[n]!.length} BÀI', byN[n]!));
       }
     }
     final weak = col.review ? const <({String t, int ok, int tot})>[] : g.weakThemes;
@@ -502,7 +507,7 @@ class PuzzleCard extends StatelessWidget {
                     label: Text.rich(
                       TextSpan(
                         children: [
-                          TextSpan(text: '${w.t} '),
+                          TextSpan(text: '${game.themeName(w.t)} '),
                           TextSpan(
                             text: '${w.ok}/${w.tot}',
                             style: TextStyle(fontWeight: FontWeight.w700, color: pal.forCls('mistake')),
@@ -995,7 +1000,7 @@ class _ImportCardState extends State<ImportCard> {
   }
 
   Future<void> _copyFen() async {
-    await Clipboard.setData(ClipboardData(text: widget.g.currentFen));
+    await Clipboard.setData(ClipboardData(text: game.fenText(widget.g.currentFen)));
     setState(() => _msg = 'Đã chép FEN thế cờ hiện tại.');
   }
 
@@ -1007,15 +1012,14 @@ class _ImportCardState extends State<ImportCard> {
   @override
   Widget build(BuildContext context) {
     final pal = context.pal;
-    const sides = [(RED, 'Đỏ', ''), (BLACK, 'Đen', ''), (0, 'Bên tới lượt', 'bên đi nước tiếp theo')];
+    final sides = [(RED, game.red, ''), (BLACK, game.black, ''), (0, 'Bên tới lượt', 'bên đi nước tiếp theo')];
     return AppCard(
       title: 'Nhập ván / thế cờ của bạn',
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            'Dán FEN, biên bản nước đi (Pháo 2 bình 5…, P2-5…, C2.5…, 炮二平五…) hoặc FEN kèm nước đi. '
-            'Sau đó đánh tiếp với máy hoặc bấm "Phân tích ván" để thầy chấm từng nước.',
+            game.importHelp,
             style: smallStyle(context),
           ),
           const SizedBox(height: 8),
@@ -1025,7 +1029,7 @@ class _ImportCardState extends State<ImportCard> {
             maxLines: 6,
             style: const TextStyle(fontSize: 13.5),
             decoration: InputDecoration(
-              hintText: '1. Pháo 2 bình 5  Mã 8 tiến 7\n2. Mã 2 tiến 3  Xe 9 bình 8 …',
+              hintText: game.importHint,
               isDense: true,
               filled: true,
               fillColor: pal.surface2,
@@ -1144,8 +1148,8 @@ class _OnlineCardState extends State<OnlineCard> {
                   height: 12,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    color: side == RED ? kRed : const Color(0xFF2B2420),
-                    border: Border.all(color: pal.muted, width: side == RED ? 0 : 1),
+                    color: side == RED ? _redWin : const Color(0xFF2B2420),
+                    border: Border.all(color: pal.muted, width: side == RED && _redWin == kRed ? 0 : 1),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -1198,7 +1202,7 @@ class _OnlineCardState extends State<OnlineCard> {
                   label: 'Chép link',
                   compact: true,
                   onPressed: () {
-                    Clipboard.setData(ClipboardData(text: 'https://co.halle.biz/?p=${st['room']}'));
+                    Clipboard.setData(ClipboardData(text: 'https://co.halle.biz/?${game.id == 'tuong' ? '' : 'mon=${game.id}&'}p=${st['room']}'));
                     ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Đã chép link mời')));
                   },
                 ),

@@ -21,7 +21,9 @@ class _Res {
   _Res(this.id, this.result);
 }
 
-void _worker(SendPort out) {
+void _worker((SendPort, String) arg) {
+  final (out, id) = arg;
+  rules = allRules.firstWhere((r) => r.id == id);
   final inbox = ReceivePort();
   out.send(inbox.sendPort);
   final searcher = Search();
@@ -33,22 +35,14 @@ void _worker(SendPort out) {
   });
 }
 
-/// Thang điểm Pikafish nhỏ hơn engine trong app ~20% (thiếu Mã: -310 so với -374):
-/// nhân lên để giữ nguyên ngưỡng xếp loại nước đi
-const remoteScale = 1.2;
-
-int _uciSq(String u, int i) => (9 - (u.codeUnitAt(i + 1) - 48)) * 9 + (u.codeUnitAt(i) - 97);
-final _uciRe = RegExp(r'^[a-i]\d[a-i]\d$');
-
 /// Chuyển kết quả JSON của máy chủ sang [SearchResult]; bỏ nước không hợp lệ
 SearchResult? fromRemote(Pos pos, Map<String, dynamic> d) {
   final multi = <PvLine>[];
   for (final x in (d['multi'] as List?) ?? const []) {
     final p = pos.clone(), pv = <int>[];
     for (final u in (x['pv'] as List?) ?? const []) {
-      if (u is! String || !_uciRe.hasMatch(u)) break;
-      final m = _uciSq(u, 0) | (_uciSq(u, 2) << 7);
-      if (!p.isLegal(m)) break;
+      final m = u is String ? p.fromUci(u) : 0;
+      if (m == 0) break;
       pv.add(m);
       p.make(m);
     }
@@ -56,7 +50,7 @@ SearchResult? fromRemote(Pos pos, Map<String, dynamic> d) {
     final mate = (x['mate'] as num?)?.toInt();
     final score = mate != null
         ? (mate > 0 ? MATE - (2 * mate - 1) : -(MATE - 2 * -mate))
-        : (((x['cp'] as num?)?.toInt() ?? 0) * remoteScale).round().clamp(-MATE + 500, MATE - 500);
+        : (((x['cp'] as num?)?.toInt() ?? 0) * rules.remoteScale).round().clamp(-MATE + 500, MATE - 500);
     multi.add(PvLine(pv[0], score, pv));
   }
   if (multi.isEmpty) return null;
@@ -96,7 +90,7 @@ class EngineService {
         _q.remove(msg.id)?.complete(msg.result);
       }
     });
-    Isolate.spawn(_worker, rx.sendPort).then((iso) {
+    Isolate.spawn(_worker, (rx.sendPort, rules.id)).then((iso) {
       if (_rx == rx) {
         _iso = iso;
       } else {
@@ -125,7 +119,7 @@ class EngineService {
     }
   }
 
-  /// Phân tích để chấm nước: Pikafish trên máy chủ (mạnh hơn nhiều); lỗi/bận/không mạng thì
+  /// Phân tích để chấm nước: engine mạnh trên máy chủ (mạnh hơn nhiều); lỗi/bận/không mạng thì
   /// dùng engine trong app. Máy đối thủ và bài tập vẫn dùng [search]. Trả về null nếu bị [reset].
   Future<SearchResult?> analyse(Pos pos, SearchOpts opts) async {
     final url = remoteUrl;
@@ -134,7 +128,7 @@ class EngineService {
       try {
         final req = await _http.postUrl(url).timeout(limit);
         req.headers.contentType = ContentType.json;
-        req.write(jsonEncode({'fen': pos.toFen(), 'multipv': opts.multipv, 'ms': ms}));
+        req.write(jsonEncode({'game': rules.id, 'fen': pos.toFen(), 'multipv': opts.multipv, 'ms': ms}));
         final res = await req.close().timeout(limit);
         final body = await res.transform(utf8.decoder).join().timeout(limit);
         if (gen != _gen) return null;
@@ -175,6 +169,7 @@ class EngineService {
   }
 
   void dispose() {
+    _gen++;
     _httpClient?.close(force: true);
     _iso?.kill(priority: Isolate.immediate);
     _rx?.close();

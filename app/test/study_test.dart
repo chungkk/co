@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:co_tuong/engine/engine.dart';
 import 'package:co_tuong/engine/engine_service.dart';
+import 'package:co_tuong/engine/xiangqi.dart' show R;
 import 'package:co_tuong/game/controller.dart';
 import 'package:co_tuong/game/notation.dart';
 import 'package:flutter_test/flutter_test.dart';

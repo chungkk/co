@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:co_tuong/engine/engine.dart';
 import 'package:co_tuong/engine/engine_service.dart';
 import 'package:co_tuong/game/controller.dart';
+import 'package:co_tuong/game/game_def.dart';
 import 'package:co_tuong/game/online.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -108,4 +109,38 @@ void main() {
     a.dispose();
     b.dispose();
   }, skip: url == null ? 'Đặt ONLINE_TEST_URL để chạy với máy chủ thật' : false, timeout: const Timeout(Duration(seconds: 60)));
+
+  test('cờ vua: hai người ghép ván, chơi tới chiếu bí', () async {
+    HttpOverrides.global = null;
+    OnlineClient.base = Uri.parse(url!);
+    EngineService.remoteUrl = null;
+    setGame(gameDefs[1]);
+    addTearDown(() => setGame(gameDefs[0]));
+    Future<GameController> make(String name) async {
+      SharedPreferences.setMockInitialValues({});
+      final g = GameController(Store(await SharedPreferences.getInstance()));
+      await g.init();
+      await g.setMode(Mode.online);
+      g.olName = name;
+      return g;
+    }
+
+    final a = await make('An'), b = await make('Bình');
+    await a.olStart('new');
+    await waitFor(() => a.online.st?['status'] == 'waiting');
+    await b.olStart('join', code: a.online.room);
+    await waitFor(() => a.online.st?['status'] == 'playing' && b.online.st?['status'] == 'playing');
+    final w = a.olSide == RED ? a : b, k = w == a ? b : a;
+    for (final (g, o, n) in [(w, k, 'f3'), (k, w, 'e5'), (w, k, 'g4'), (k, w, 'Qh4#')]) {
+      final m = g.pos.legalMoves().firstWhere((m) => g.pos.moveKey(m) == n);
+      g.tapSquare(moveFrom(m));
+      g.tapSquare(moveTo(m));
+      await waitFor(() => o.hist.isNotEmpty && o.hist.length == g.hist.length);
+    }
+    await waitFor(() => a.online.st?['status'] == 'over' && b.online.st?['status'] == 'over');
+    expect(k.coach!.title, contains('Bạn thắng'));
+    expect(w.coach!.title, contains('Bạn thua'));
+    a.dispose();
+    b.dispose();
+  }, skip: url == null ? 'cần ONLINE_TEST_URL' : false, timeout: const Timeout(Duration(minutes: 1)));
 }

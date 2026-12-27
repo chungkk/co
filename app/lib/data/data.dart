@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../engine/engine.dart';
+import '../game/game_def.dart';
 
 // ---------- Sách khai cuộc đại sư ----------
 class BookMove {
@@ -22,7 +23,7 @@ class ProBook {
   ProBook(this.games, this.pos, this.eco, this.names);
 
   static Future<ProBook> load() async {
-    final s = await rootBundle.loadString('assets/data/book.json');
+    final s = await rootBundle.loadString('${game.data}book.json');
     return compute(_parseBook, s);
   }
 
@@ -64,9 +65,15 @@ class Puzzle {
   final int? k;
   final List<String> themes;
 
+  /// Độ khó (theo Lichess)
+  final int? rating;
+
+  /// Bài tìm nước thắng: phải đi đúng lời giải (khác: chiếu bí trong [n] nước)
+  final bool win;
+
   /// Thẻ ôn lỗi sai (chỉ có ở bộ "Ôn lỗi sai của bạn")
   final ReviewCard? rv;
-  Puzzle(this.fen, this.n, this.sol, this.theme, this.name, this.notes, [this.k, this.themes = const [], this.rv]);
+  Puzzle(this.fen, this.n, this.sol, this.theme, this.name, this.notes, [this.k, this.themes = const [], this.rv, this.rating, this.win = false]);
 
   List<String> get allThemes => themes.isNotEmpty ? themes : [?theme];
 
@@ -79,6 +86,9 @@ class Puzzle {
     [for (final x in (j['notes'] as List?) ?? const []) ((x as List)[0] as int, x[1] as String)],
     j['k'] as int?,
     ((j['themes'] as List?) ?? const []).cast<String>(),
+    null,
+    j['rating'] as int?,
+    j['goal'] == 'win',
   );
 }
 
@@ -152,22 +162,22 @@ class CollectionInfo {
 const reviewColId = 'on-loi';
 
 Future<List<CollectionInfo>> loadPuzzleIndex() async {
-  final list = jsonDecode(await rootBundle.loadString('assets/data/puzzles/index.json')) as List;
+  final list = jsonDecode(await rootBundle.loadString('${game.data}puzzles/index.json')) as List;
   return [
     CollectionInfo(reviewColId, 'Ôn lỗi sai của bạn', 0),
-    CollectionInfo('thuc-chien', 'Thực chiến (máy tự đánh)', 70),
+    if (game.builtinPuzzles) CollectionInfo('thuc-chien', 'Thực chiến (máy tự đánh)', 70),
     for (final c in list) CollectionInfo(c['id'] as String, c['title'] as String, c['count'] as int),
   ];
 }
 
 Future<PuzzleCollection> loadPuzzleCollection(String id) async {
-  if (id == 'thuc-chien') {
-    final list = jsonDecode(await rootBundle.loadString('assets/data/puzzles/thuc-chien.json')) as List;
+  if (id == 'thuc-chien' && game.builtinPuzzles) {
+    final list = jsonDecode(await rootBundle.loadString('${game.data}puzzles/thuc-chien.json')) as List;
     return PuzzleCollection(id, 'Thực chiến (máy tự đánh)', 'Đào từ ván máy tự đánh, engine kiểm chứng', [
       for (final x in list) Puzzle.fromJson(x as Map<String, dynamic>),
     ]);
   }
-  final d = jsonDecode(await rootBundle.loadString('assets/data/puzzles/$id.json')) as Map<String, dynamic>;
+  final d = jsonDecode(await rootBundle.loadString('${game.data}puzzles/$id.json')) as Map<String, dynamic>;
   return PuzzleCollection(d['id'] as String, d['title'] as String, d['source'] as String?, [
     for (final x in d['items'] as List) Puzzle.fromJson(x as Map<String, dynamic>),
   ]);
@@ -204,12 +214,12 @@ class GameCollection {
 }
 
 Future<List<CollectionInfo>> loadGameIndex() async {
-  final list = jsonDecode(await rootBundle.loadString('assets/data/games/index.json')) as List;
+  final list = jsonDecode(await rootBundle.loadString('${game.data}games/index.json')) as List;
   return [for (final c in list) CollectionInfo(c['id'] as String, c['title'] as String, c['count'] as int)];
 }
 
 Future<GameCollection> loadGameCollection(String id) async {
-  final s = await rootBundle.loadString('assets/data/games/$id.json');
+  final s = await rootBundle.loadString('${game.data}games/$id.json');
   return compute(_parseGames, s);
 }
 
@@ -220,12 +230,11 @@ GameCollection _parseGames(String s) {
   ]);
 }
 
-/// Mỗi nước 4 chữ số: cột, hàng đi rồi cột, hàng đến
+/// Mỗi nước 4 ký tự, xem [GameDef.decode]
 List<int> _decodeMoves(String m) {
   final out = <int>[];
   for (var k = 0; k + 4 <= m.length; k += 4) {
-    final s = m.substring(k, k + 4).codeUnits.map((c) => c - 48).toList();
-    out.add((s[1] * 9 + s[0]) | ((s[3] * 9 + s[2]) << 7));
+    out.add(game.decode([for (var i = k; i < k + 4; i++) m.codeUnitAt(i) - 48]));
   }
   return out;
 }
@@ -256,7 +265,7 @@ class CourseData {
 }
 
 Future<CourseData> loadCourse() async {
-  final d = jsonDecode(await rootBundle.loadString('assets/data/course.json')) as Map<String, dynamic>;
+  final d = jsonDecode(await rootBundle.loadString('${game.data}course.json')) as Map<String, dynamic>;
   return CourseData([
     for (final c in d['chapters'] as List)
       Chapter(c['title'] as String, [

@@ -42,9 +42,8 @@ Future<void> loadFonts() async {
   await fam('MaterialIcons', []);
 }
 
-void main() {
-  final shotDir = Platform.environment['SHOT_DIR'];
-
+/// Nạp font thật để đo và chụp đúng
+void setUpFonts() {
   setUpAll(() async {
     TestWidgetsFlutterBinding.ensureInitialized();
     await loadFonts();
@@ -55,10 +54,15 @@ void main() {
       await l.load();
     }
   });
+}
 
+final shotDir = Platform.environment['SHOT_DIR'];
+
+/// Dựng cả 6 chế độ của môn đang chọn ở mọi cỡ màn hình
+void layoutAll(String tag) {
   for (final mode in Mode.values) {
     for (final e in sizes.entries) {
-      testWidgets('${mode.name} @ ${e.key}', (tester) async {
+      testWidgets('$tag${mode.name} @ ${e.key}', (tester) async {
         tester.view.physicalSize = e.value * 3;
         tester.view.devicePixelRatio = 3;
         addTearDown(tester.view.reset);
@@ -92,13 +96,18 @@ void main() {
             final ro = tester.renderObject<RenderRepaintBoundary>(find.byType(RepaintBoundary).first);
             final img = await ro.toImage(pixelRatio: 1.5);
             final bytes = await img.toByteData(format: ui.ImageByteFormat.png);
-            File('$shotDir/${mode.name}-${e.key}.png').writeAsBytesSync(bytes!.buffer.asUint8List());
+            File('$shotDir/$tag${mode.name}-${e.key}.png').writeAsBytesSync(bytes!.buffer.asUint8List());
           });
         }
         await tester.runAsync(() async => g.dispose());
       });
     }
   }
+}
+
+void main() {
+  setUpFonts();
+  layoutAll('');
 
   testWidgets('iPad: bàn phím ảo không bóp nhỏ bàn cờ, bàn phím rời tua và xoay bàn', (tester) async {
     addTearDown(tester.view.reset);

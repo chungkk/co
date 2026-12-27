@@ -1,14 +1,24 @@
-// Bàn cờ: lưới, quân, mũi tên, hiệu ứng di chuyển. Hệ tọa độ 900×1100 như bản web.
+// Bàn cờ: lưới, quân, mũi tên, hiệu ứng di chuyển. Hệ tọa độ như bản web: cờ tướng 900×1100, cờ vua 800×800, mỗi ô 100.
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
 import '../game/analysis.dart';
-import '../game/constants.dart';
+import '../engine/engine.dart' show moveTo, rules;
 import '../game/controller.dart';
+import '../game/game_def.dart';
+import '../game/tuong/tuong.dart' show han, viet;
+import 'chess_pieces.dart';
 import 'theme.dart';
 
-const double _x0 = 50, _y0 = 100, _cell = 100, _w = 900, _h = 1100;
+const double _x0 = 50, _cell = 100;
+bool get _chess => game.id == 'vua';
+double get _y0 => _chess ? 50 : 100;
+double get _w => rules.cols * 100;
+double get _h => _chess ? 800 : 1100;
+
+/// Rộng / cao của bàn cờ môn đang chơi
+double get boardAspect => _w / _h;
 
 class BoardView extends StatefulWidget {
   final GameController g;
@@ -54,8 +64,8 @@ class _BoardViewState extends State<BoardView> with SingleTickerProviderStateMix
   Offset _disp(int sq) {
     var r = rowOf(sq), c = colOf(sq);
     if (g.flipped) {
-      r = 9 - r;
-      c = 8 - c;
+      r = rules.rows - 1 - r;
+      c = rules.cols - 1 - c;
     }
     return Offset(_x0 + c * _cell, _y0 + r * _cell);
   }
@@ -63,12 +73,12 @@ class _BoardViewState extends State<BoardView> with SingleTickerProviderStateMix
   int _sqAt(Offset local, double scale) {
     final x = local.dx / scale, y = local.dy / scale;
     var c = ((x - _x0) / _cell).round(), r = ((y - _y0) / _cell).round();
-    if (c < 0 || c > 8 || r < 0 || r > 9) return -1;
+    if (c < 0 || c >= rules.cols || r < 0 || r >= rules.rows) return -1;
     if (g.flipped) {
-      r = 9 - r;
-      c = 8 - c;
+      r = rules.rows - 1 - r;
+      c = rules.cols - 1 - c;
     }
-    return r * 9 + c;
+    return r * rules.cols + c;
   }
 
   @override
@@ -81,7 +91,12 @@ class _BoardViewState extends State<BoardView> with SingleTickerProviderStateMix
           final scale = box.maxWidth / _w;
           final pos = g.shownPos;
           final last = g.lastMove;
-          final hang = g.hanging;
+          final hang = g.hanging, dests = g.selectedDests;
+          // ô đến có ăn quân, kể cả bắt Tốt qua đường
+          final caps = {
+            for (final t in dests)
+              if (pos.captured(g.selected | (t << 7)) != 0) t,
+          };
           final checkSq = !(g.mode == Mode.analysis && g.an.setup != null) && pos.inCheck(pos.side) ? (pos.side > 0 ? pos.kR : pos.kB) : -1;
           final pieceSize = _cell * scale;
           final pieces = <Widget>[];
@@ -89,26 +104,26 @@ class _BoardViewState extends State<BoardView> with SingleTickerProviderStateMix
           PieceWidget pw(int p, int sq) => PieceWidget(
             piece: p,
             size: pieceSize,
-            hanChars: g.opt.han,
+            hanChars: g.opt.look,
             selected: sq == g.selected && g.view < 0,
             danger: hang.contains(sq),
             check: sq == checkSq,
           );
-          final animTo = last != null && g.animSerial == g.moveSerial ? last.m >> 7 : -1;
-          for (var sq = 0; sq < 90; sq++) {
+          final animTo = last != null && g.animSerial == g.moveSerial ? moveTo(last.m) : -1;
+          for (var sq = 0; sq < rules.cells; sq++) {
             final p = pos.b[sq];
             if (p == 0) continue;
             final o = _disp(sq) * scale;
             if (sq == animTo) {
               final from = _disp(last!.m & 127) * scale;
               moving = _MovingPiece(anim: _anim, from: from, to: o, size: pieceSize, child: pw(p, sq));
-              final q = last.before.b[sq];
+              final q = last.before.captured(last.m);
               if (q != 0) {
                 captured = _CapturedPiece(
                   anim: _anim,
                   at: o,
                   size: pieceSize,
-                  child: PieceWidget(piece: q, size: pieceSize, hanChars: g.opt.han),
+                  child: PieceWidget(piece: q, size: pieceSize, hanChars: g.opt.look),
                 );
               }
               continue;
@@ -126,7 +141,8 @@ class _BoardViewState extends State<BoardView> with SingleTickerProviderStateMix
             child: Container(
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(12 * scale + 2),
-                gradient: LinearGradient(begin: const Alignment(-0.6, -1), end: const Alignment(0.6, 1), colors: [pal.wood1, pal.wood2]),
+                color: _chess ? kSquareDark : null,
+                gradient: _chess ? null : LinearGradient(begin: const Alignment(-0.6, -1), end: const Alignment(0.6, 1), colors: [pal.wood1, pal.wood2]),
                 boxShadow: const [
                   BoxShadow(color: Color(0x143C230A), blurRadius: 2, offset: Offset(0, 1)),
                   BoxShadow(color: Color(0x143C230A), blurRadius: 20, offset: Offset(0, 6)),
@@ -139,7 +155,7 @@ class _BoardViewState extends State<BoardView> with SingleTickerProviderStateMix
                   children: [
                     Positioned.fill(
                       child: RepaintBoundary(
-                        child: CustomPaint(painter: _GridPainter(pal.grid, flipped: g.flipped)),
+                        child: CustomPaint(painter: _chess ? ChessGridPainter(flipped: g.flipped) : XqGridPainter(pal.grid, flipped: g.flipped)),
                       ),
                     ),
                     Positioned.fill(
@@ -147,8 +163,8 @@ class _BoardViewState extends State<BoardView> with SingleTickerProviderStateMix
                         painter: _UnderPainter(
                           last: last?.m,
                           dests: [
-                            for (final t in g.selectedDests)
-                              if (pos.b[t] == 0) _disp(t),
+                            for (final t in dests)
+                              if (!caps.contains(t)) _disp(t),
                           ],
                           disp: _disp,
                         ),
@@ -164,14 +180,15 @@ class _BoardViewState extends State<BoardView> with SingleTickerProviderStateMix
                           painter: _OverPainter(
                             arrows: g.shownArrows,
                             caps: [
-                              for (final t in g.selectedDests)
-                                if (pos.b[t] != 0) _disp(t),
+                              for (final t in dests)
+                                if (caps.contains(t)) _disp(t),
                             ],
                             disp: _disp,
                           ),
                         ),
                       ),
                     ),
+                    if (g.promo.isNotEmpty) Positioned.fill(child: _PromoPicker(g: g)),
                   ],
                 ),
               ),
@@ -211,7 +228,7 @@ class _MovingPiece extends StatelessWidget {
           child: Stack(
             clipBehavior: Clip.none,
             children: [
-              if (lift > 0.01)
+              if (lift > 0.01 && !_chess)
                 Positioned.fill(
                   child: Transform.translate(
                     offset: Offset(size * 0.04 * lift, size * 0.06 * lift),
@@ -269,10 +286,10 @@ class _CapturedPiece extends StatelessWidget {
   }
 }
 
-class _GridPainter extends CustomPainter {
+class XqGridPainter extends CustomPainter {
   final Color color;
   final bool flipped;
-  _GridPainter(this.color, {required this.flipped});
+  XqGridPainter(this.color, {required this.flipped});
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -286,7 +303,7 @@ class _GridPainter extends CustomPainter {
     final glow = Paint()
       ..shader = const RadialGradient(colors: [Color(0x40FFFFFF), Color(0x00FFFFFF)])
           .createShader(Rect.fromCenter(center: const Offset(270, 220), width: 900, height: 700));
-    canvas.drawRect(const Rect.fromLTWH(0, 0, _w, _h), glow);
+    canvas.drawRect(Rect.fromLTWH(0, 0, _w, _h), glow);
 
     final pen = Paint()
       ..color = color
@@ -354,8 +371,8 @@ class _GridPainter extends CustomPainter {
     }
 
     final river = TextStyle(fontFamily: kHanFont, fontSize: 48, color: color.withValues(alpha: 0.55), letterSpacing: 19, height: 1);
-    text('楚 河', const Offset(_x0 + 2 * _cell + 10, _y0 + 4.5 * _cell), river);
-    text('漢 界', const Offset(_x0 + 6 * _cell + 10, _y0 + 4.5 * _cell), river);
+    text('楚 河', Offset(_x0 + 2 * _cell + 10, _y0 + 4.5 * _cell), river);
+    text('漢 界', Offset(_x0 + 6 * _cell + 10, _y0 + 4.5 * _cell), river);
     final num = TextStyle(fontFamily: kFont, fontSize: 26, fontWeight: FontWeight.w600, color: color.withValues(alpha: 0.75), height: 1);
     for (var c = 0; c < 9; c++) {
       final x = _x0 + c * _cell;
@@ -365,7 +382,7 @@ class _GridPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_GridPainter old) => old.color != color || old.flipped != flipped;
+  bool shouldRepaint(XqGridPainter old) => old.color != color || old.flipped != flipped;
 }
 
 class _UnderPainter extends CustomPainter {
@@ -377,12 +394,17 @@ class _UnderPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     canvas.scale(size.width / _w);
-    if (last != null) {
+    if (last != null && _chess) {
+      final p = Paint()..color = const Color(0x80DEBA28);
+      for (final sq in [last! & 127, moveTo(last!)]) {
+        canvas.drawRect(Rect.fromCenter(center: disp(sq), width: 100, height: 100), p);
+      }
+    } else if (last != null) {
       final p = Paint()
         ..color = const Color(0x8C286EC8)
         ..style = PaintingStyle.stroke
         ..strokeWidth = 4;
-      for (final sq in [last! & 127, last! >> 7]) {
+      for (final sq in [last! & 127, moveTo(last!)]) {
         final o = disp(sq);
         _dashedRRect(canvas, RRect.fromRectAndRadius(Rect.fromCenter(center: o, width: 92, height: 92), const Radius.circular(10)), p);
       }
@@ -433,7 +455,7 @@ class _OverPainter extends CustomPainter {
       };
       final alpha = a.kind == 'alt' ? 0.7 : 0.85;
       final width = a.kind == 'alt' ? 10.0 : 14.0;
-      final p1 = disp(a.m & 127), p2 = disp(a.m >> 7);
+      final p1 = disp(a.m & 127), p2 = disp(moveTo(a.m));
       final dv = p2 - p1, len = dv.distance;
       if (len == 0) continue;
       final u = dv / len;
@@ -495,6 +517,7 @@ class _PieceWidgetState extends State<PieceWidget> with SingleTickerProviderStat
   }
 
   void _sync() {
+    if (_chess) return;
     if (widget.check && _pulse == null) {
       _pulse = AnimationController(vsync: this, duration: const Duration(milliseconds: 1000))..repeat(reverse: true);
     } else if (!widget.check && _pulse != null) {
@@ -509,8 +532,34 @@ class _PieceWidgetState extends State<PieceWidget> with SingleTickerProviderStat
     super.dispose();
   }
 
+  /// Quân cờ vua đứng trên ô: đang chọn, bị đe dọa, bị chiếu thì tô ô chứ không viền quân
+  Widget _chessPiece() {
+    final s = widget.size, sel = widget.selected;
+    return Container(
+      width: s,
+      height: s,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: sel ? const Color(0x801F8A4C) : null,
+        gradient: sel
+            ? null
+            : widget.check
+            ? const RadialGradient(radius: 0.7, colors: [Color(0xF2E61E1E), Color(0x8CE61E1E), Color(0x00E61E1E)], stops: [0.1, 0.45, 1])
+            : widget.danger
+            ? const RadialGradient(radius: 0.71, colors: [Color(0x00D62828), Color(0x00D62828), Color(0xBFD62828)], stops: [0, 0.66, 0.68])
+            : null,
+      ),
+      child: AnimatedScale(
+        scale: sel ? 1.06 : 1,
+        duration: const Duration(milliseconds: 120),
+        child: ChessPiece(piece: widget.piece, size: s * 0.94),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (_chess) return _chessPiece();
     final p = widget.piece, t = absT(p);
     final color = p > 0 ? kRed : kBlack;
     final label = widget.hanChars ? han[t]![p > 0 ? 0 : 1] : viet[t]!;
@@ -579,4 +628,71 @@ class _PieceWidgetState extends State<PieceWidget> with SingleTickerProviderStat
       ),
     );
   }
+}
+
+/// Chọn quân khi Tốt phong cấp
+class _PromoPicker extends StatelessWidget {
+  final GameController g;
+  const _PromoPicker({required this.g});
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = context.pal;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: g.cancelPromo,
+      child: ColoredBox(
+        color: const Color(0x66000000),
+        child: Center(
+          child: Material(
+            color: pal.surface,
+            borderRadius: BorderRadius.circular(14),
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text('Phong cấp thành', style: TextStyle(fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 8),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (final m in g.promo)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 3),
+                          child: Semantics(
+                            button: true,
+                            label: rules.pieceName[m >> 14],
+                            child: InkWell(
+                              key: ValueKey('phong-${m >> 14}'),
+                              borderRadius: BorderRadius.circular(8),
+                              onTap: () => g.pickPromo(m),
+                              child: Ink(
+                                decoration: BoxDecoration(color: kSquareLight, borderRadius: BorderRadius.circular(8)),
+                                child: ChessPiece(piece: (m >> 14) * g.pos.side, size: 56),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Một quân của môn đang chơi, dùng ngoài bàn cờ (bảng chọn quân khi xếp thế)
+class PieceIcon extends StatelessWidget {
+  final int piece;
+  final double size;
+  final bool look;
+  const PieceIcon({super.key, required this.piece, required this.size, required this.look});
+  @override
+  Widget build(BuildContext context) =>
+      _chess ? ChessPiece(piece: piece, size: size) : PieceWidget(piece: piece, size: size, hanChars: look);
 }

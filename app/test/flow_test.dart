@@ -82,7 +82,7 @@ void main() {
   });
 
   test('luyện khai cuộc: từ chối nước ngoài sách, đi theo đại sư tới khi hết sách', () async {
-    final k = GameController.drillOps.indexWhere((o) => o.name == 'Thuận pháo');
+    final k = g.drillOps.indexWhere((o) => o.name == 'Thuận pháo');
     g.startDrill(k);
     expect(g.drill, isNotNull);
     expect(g.hist.map((h) => h.name), ['Pháo 2 bình 5', 'Pháo 8 bình 5']);

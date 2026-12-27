@@ -5,16 +5,20 @@ import 'package:flutter/services.dart';
 
 import '../engine/engine.dart';
 import '../game/analysis.dart';
-import '../game/constants.dart';
 import '../game/controller.dart';
+import '../game/game_def.dart';
 import 'board.dart';
+import 'chess_pieces.dart';
 import 'panels.dart';
 import 'study.dart';
 import 'theme.dart';
 
 class HomePage extends StatelessWidget {
   final GameController g;
-  const HomePage({super.key, required this.g});
+
+  /// Về màn chọn môn cờ
+  final VoidCallback? onHub;
+  const HomePage({super.key, required this.g, this.onHub});
 
   @override
   Widget build(BuildContext context) {
@@ -28,7 +32,8 @@ class HomePage extends StatelessWidget {
           g: g,
           child: Scaffold(
             appBar: AppBar(
-              titleSpacing: 16,
+              leading: onHub == null ? null : IconButton(tooltip: 'Chọn môn cờ', icon: const Icon(Icons.grid_view_rounded), onPressed: onHub),
+              titleSpacing: onHub == null ? 16 : 0,
               title: Row(
                 children: [
                   const Logo(size: 36),
@@ -37,12 +42,12 @@ class HomePage extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text('Cờ Tướng', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700, letterSpacing: -0.2)),
+                        Text(game.title, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700, letterSpacing: -0.2)),
                         Text(
                           switch (g.mode) {
                             Mode.play => 'Luyện cùng máy, có thầy chỉ nước',
-                            Mode.puzzle => 'Bài tập sát cục',
-                            Mode.games => 'Ván đại sư',
+                            Mode.puzzle => game.puzzleTitle,
+                            Mode.games => say('Ván đại sư'),
                             Mode.online => 'Chơi online với người khác',
                             Mode.course => 'Học khai cuộc',
                             Mode.analysis => 'Phòng phân tích',
@@ -92,11 +97,11 @@ class HomePage extends StatelessWidget {
     return s.width > s.height && s.width >= 600;
   }
 
-  static const _dest = [
+  List<(IconData, IconData, String)> get _dest => [
     (Icons.sports_esports_outlined, Icons.sports_esports, 'Đấu máy'),
     (Icons.school_outlined, Icons.school, 'Khai cuộc'),
-    (Icons.extension_outlined, Icons.extension, 'Sát cục'),
-    (Icons.menu_book_outlined, Icons.menu_book, 'Đại sư'),
+    (Icons.extension_outlined, Icons.extension, game.puzzleTab),
+    (Icons.menu_book_outlined, Icons.menu_book, game.gamesTab),
     (Icons.manage_search_outlined, Icons.manage_search, 'Phân tích'),
     (Icons.public_outlined, Icons.public, 'Online'),
   ];
@@ -158,17 +163,18 @@ class HomePage extends StatelessWidget {
   Widget _phone(BuildContext context, double w, double h) {
     var boardW = double.infinity;
     // nửa màn hình iPad rộng gần bằng chiều cao: chừa chỗ cho nút gợi ý và lời thầy bên dưới bàn cờ
-    if (w >= 480) boardW = math.max(320, (h - 250) * 900 / 1100);
+    if (w >= 480) boardW = math.max(320, (h - 250) * boardAspect);
     // đang xếp thế cờ: thu bàn lại để thấy cả hai hàng quân chọn
     if (g.mode == Mode.analysis && g.an.setup != null) boardW = 330;
     return ListView(
       padding: const EdgeInsets.fromLTRB(10, 0, 10, 24),
       children: [
-        if (g.mode == Mode.play) PlayControls(g: g),
         Center(child: _boardBlock(maxWidth: boardW)),
         const SizedBox(height: 10),
         ..._controls(),
         const SizedBox(height: 12),
+        // cấp độ ít khi đổi: để dưới, nhường chỗ cho nút Gợi ý hiện trọn trên màn hình đầu
+        if (g.mode == Mode.play) PlayControls(g: g),
         ..._details(),
       ],
     );
@@ -177,7 +183,7 @@ class HomePage extends StatelessWidget {
   // iPad dọc: bàn cờ đứng yên phía trên, bên dưới là hai cột cuộn riêng
   Widget _tabletPortrait(BuildContext context, double w, double h, double kb) {
     final reserve = h >= 1100 ? 440.0 : 400.0;
-    final boardW = math.max(240.0, math.min(math.min(w - 48, 760.0), (h - reserve) * 900 / 1100));
+    final boardW = math.max(240.0, math.min(math.min(w - 48, 760.0), (h - reserve) * boardAspect));
     Widget col(String key, List<Widget> children, EdgeInsets pad) => Expanded(
       child: ListView(key: PageStorageKey('$key-${g.mode.name}'), primary: false, padding: pad, children: children),
     );
@@ -223,7 +229,7 @@ class HomePage extends StatelessWidget {
     final railW = extended ? 200.0 : 96.0;
     final evalH = NavBar.height + (_hasEval ? 24.0 : 0.0);
     // tính theo chiều cao khi không có bàn phím ảo: gõ chữ thì bàn cờ giữ nguyên cỡ, chỉ bị che phần dưới
-    var boardW = (h + kb - 24 - evalH) * 900 / 1100;
+    var boardW = (h + kb - 24 - evalH) * boardAspect;
     final panelW = (w - railW - boardW - 48).clamp(0.0, 520.0);
     // cửa sổ hẹp gần vuông: nhường thêm bề ngang cho bàn cờ
     final minPanel = w < 900 ? 290.0 : 340.0;
@@ -316,7 +322,17 @@ class Logo extends StatelessWidget {
   final double size;
   const Logo({super.key, this.size = 44});
   @override
-  Widget build(BuildContext context) => Container(
+  Widget build(BuildContext context) => game.id == 'vua'
+      ? Container(
+          width: size,
+          height: size,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(color: kSquareDark, borderRadius: BorderRadius.circular(size * 0.24)),
+          child: ChessPiece(piece: 5, size: size * 0.86),
+        )
+      : _general();
+
+  Widget _general() => Container(
     width: size,
     height: size,
     alignment: Alignment.center,
@@ -345,19 +361,19 @@ class PlayControls extends StatelessWidget {
       child: Row(
         children: [
           Expanded(
-            child: _Picker<int>(
+            child: Picker<int>(
               label: 'Cấp độ',
               value: g.level,
-              items: {for (var i = 1; i <= 5; i++) i: '$i · ${levels[i]!.name}'},
+              items: {for (var i = 1; i <= 5; i++) i: '$i · ${game.levels[i]!.name}'},
               onChanged: g.setLevel,
             ),
           ),
           const SizedBox(width: 8),
           Expanded(
-            child: _Picker<int>(
+            child: Picker<int>(
               label: 'Cầm quân',
               value: g.prefSide,
-              items: const {RED: 'Đỏ (đi trước)', BLACK: 'Đen'},
+              items: {RED: '${game.red} (đi trước)', BLACK: game.black},
               onChanged: (s) {
                 if (s != g.prefSide) g.setSide(s);
               },
@@ -369,12 +385,12 @@ class PlayControls extends StatelessWidget {
   }
 }
 
-class _Picker<T> extends StatelessWidget {
+class Picker<T> extends StatelessWidget {
   final String label;
   final T value;
   final Map<T, String> items;
   final ValueChanged<T> onChanged;
-  const _Picker({super.key, required this.label, required this.value, required this.items, required this.onChanged});
+  const Picker({super.key, required this.label, required this.value, required this.items, required this.onChanged});
 
   @override
   Widget build(BuildContext context) {
@@ -425,11 +441,11 @@ class EvalBar extends StatelessWidget {
     var s = g.lastScore;
     if (g.result != null) s = g.result!.winner == 0 ? 0 : (g.result!.winner == g.userSide ? MATE : -MATE);
     final analysis = g.mode == Mode.analysis;
-    final busy = analysis && (g.an.setup != null || (g.an.res == null && g.pos.legalMoves().isNotEmpty));
+    final busy = analysis && (g.an.setup != null || (g.an.res == null && endScore(g.pos) == null));
     if (analysis) {
-      // theo phía Đỏ
-      final r = g.an.res;
-      s = busy ? 0 : (r == null || r.multi.isEmpty ? -MATE : r.multi[0].score) * g.pos.side;
+      // theo phía bên đi trước
+      final r = g.an.res, end = endScore(g.pos);
+      s = busy ? 0 : (end != null ? -end : (r == null || r.multi.isEmpty ? 0 : r.multi[0].score)) * g.pos.side;
     }
     final cs = clampS(s);
     final frac = 0.5 + 0.5 * _tanh(cs / 600);
@@ -438,7 +454,7 @@ class EvalBar extends StatelessWidget {
         : analysis
         ? (cs.abs() < 40
               ? 'Cân bằng'
-              : '${s > 0 ? 'Đỏ' : 'Đen'} ${s.abs() > MATE - 500 ? (g.an.res == null ? 'thắng' : 'sắp thắng') : 'ưu thế ${(cs.abs() / 100).toStringAsFixed(1)}'}')
+              : '${s > 0 ? game.red : game.black} ${s.abs() > MATE - 500 ? (g.an.res == null ? 'thắng' : 'sắp thắng') : 'ưu thế ${(cs.abs() / 100).toStringAsFixed(1)}'}')
         : s.abs() > MATE - 500
         ? (s > 0 ? 'Bạn sắp thắng' : 'Bạn sắp thua')
         : cs.abs() < 40
@@ -518,7 +534,7 @@ class _StatusLineState extends State<StatusLine> with SingleTickerProviderStateM
         children: [
           Flexible(
             child: Text(
-              g.statusText,
+              say(g.statusText),
               style: TextStyle(fontWeight: FontWeight.w600, fontSize: 16, color: g.statusAlert ? pal.cBlunder : pal.ink),
             ),
           ),
@@ -602,7 +618,7 @@ class AppButton extends StatelessWidget {
     final children = <Widget>[
       if (icon != null && !trailingIcon) Icon(icon, size: compact ? 18 : 20),
       if (icon != null && !trailingIcon && label.isNotEmpty) const SizedBox(width: 6),
-      if (label.isNotEmpty) Flexible(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis)),
+      if (label.isNotEmpty) Flexible(child: Text(say(label), maxLines: 1, overflow: TextOverflow.ellipsis)),
       if (icon != null && trailingIcon && label.isNotEmpty) const SizedBox(width: 4),
       if (icon != null && trailingIcon) Icon(icon, size: compact ? 18 : 20),
     ];
@@ -642,8 +658,7 @@ class Credits extends StatelessWidget {
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.symmetric(horizontal: 4),
     child: Text(
-      'Dữ liệu ván cờ, cờ thế: kho cộng đồng của vietcotuong.com (nguồn gốc dpxq.com và các sách cờ). '
-      'Bộ 68 Sát pháp cơ bản: Jim Png Hau Cheng (xqinenglish.com). Tên ván, tên kỳ thủ được phiên âm Hán-Việt tự động.',
+      game.credits,
       style: TextStyle(fontSize: 11.5, color: context.pal.muted),
     ),
   );
@@ -679,22 +694,21 @@ Future<void> showSettings(BuildContext context, GameController g) {
                 ),
                 tog('Hỏi lại khi tôi đi nước hỏng', g.opt.warn, (v) => g.setOptions(warn: v), sub: 'Chỉ áp dụng khi đấu với máy'),
                 tog('Viền đỏ quân của tôi đang bị đe dọa', g.opt.threats, (v) => g.setOptions(threats: v)),
-                tog('Quân cờ chữ Hán', g.opt.han, (v) => g.setOptions(hanChars: v), sub: 'Tắt: dùng chữ Việt X, M, P…'),
+                tog(game.lookOption.$1, g.opt.look, (v) => g.setOptions(look: v), sub: game.lookOption.$2),
                 tog('Âm thanh và rung', g.opt.sound, (v) => g.setOptions(sound: v)),
                 BackupTile(g: g),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
                   child: Text(switch (g.engine.remoteUsed) {
-                    true => 'Máy chấm: Pikafish trên máy chủ (mạnh, cần mạng).',
-                    false => 'Máy chấm: engine trong app (không kết nối được máy chủ Pikafish).',
-                    null => 'Máy chấm: Pikafish trên máy chủ khi có mạng, engine trong app khi không có mạng.',
+                    true => 'Máy chấm: ${game.engineName} trên máy chủ (mạnh, cần mạng).',
+                    false => 'Máy chấm: engine trong app (không kết nối được máy chủ ${game.engineName}).',
+                    null => 'Máy chấm: ${game.engineName} trên máy chủ khi có mạng, engine trong app khi không có mạng.',
                   }, style: TextStyle(fontSize: 13, color: pal.muted)),
                 ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
                   child: Text(
-                    'Ký hiệu nước đi: Quân · cột · tiến/thoái/bình · số. Cột đánh số 1–9 từ phải sang trái theo phía mỗi bên '
-                    '(xem số ở mép bàn cờ). Ví dụ "Pháo 2 bình 5" là Pháo ở cột 2 đi ngang sang cột 5.',
+                    game.notationHelp,
                     style: TextStyle(fontSize: 13, color: pal.muted),
                   ),
                 ),

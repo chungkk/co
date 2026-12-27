@@ -11,6 +11,7 @@ import '../engine/engine.dart';
 import '../engine/engine_service.dart';
 import 'analysis.dart';
 import 'constants.dart';
+import 'game_def.dart';
 import 'notation.dart';
 import 'online.dart';
 
@@ -59,7 +60,7 @@ class SavedCoach {
 
 class HistEntry {
   final int m;
-  final String name;
+  String name;
   final String by; // user | ai
   Pos before;
   String? cls;
@@ -70,8 +71,11 @@ class HistEntry {
 }
 
 class Options {
-  bool warn, threats, han, sound;
-  Options({this.warn = true, this.threats = true, this.han = true, this.sound = true});
+  bool warn, threats, sound;
+
+  /// Tùy chọn hiển thị riêng của môn: quân chữ Hán (cờ tướng), ký hiệu quốc tế (cờ vua)
+  bool look;
+  Options({this.warn = true, this.threats = true, this.look = true, this.sound = true});
 }
 
 class GameResult {
@@ -80,20 +84,21 @@ class GameResult {
   GameResult(this.winner, this.text);
 }
 
-/// Lưu trữ đơn giản trên SharedPreferences, khóa "cotuong.*" như bản web.
+/// Lưu trữ đơn giản trên SharedPreferences, khóa "cotuong.*", "covua.*" như bản web.
 class Store {
   final SharedPreferences sp;
-  Store(this.sp);
+  final String prefix;
+  Store(this.sp, [String? prefix]) : prefix = prefix ?? game.prefix;
   T get<T>(String k, T d) {
     try {
-      final v = sp.getString('cotuong.$k');
+      final v = sp.getString('$prefix$k');
       return v == null ? d : jsonDecode(v) as T;
     } catch (_) {
       return d;
     }
   }
 
-  void set(String k, Object? v) => sp.setString('cotuong.$k', jsonEncode(v));
+  void set(String k, Object? v) => sp.setString('$prefix$k', jsonEncode(v));
 }
 
 class GameController extends ChangeNotifier {
@@ -215,9 +220,10 @@ class GameController extends ChangeNotifier {
     opt = Options(
       warn: o['warn'] as bool? ?? true,
       threats: o['threats'] as bool? ?? true,
-      han: o['han'] as bool? ?? true,
+      look: o[game.lookKey] as bool? ?? game.lookDefault,
       sound: o['sound'] as bool? ?? true,
     );
+    game.applyLook(opt.look);
     pzSolved = store.get<List<dynamic>>('solved', []).map((x) => x is int ? 'thuc-chien:${x - 1}' : x as String).toSet();
     pzSolvedFen = store.get<List<dynamic>>('solvedFen', []).cast<String>().toSet();
     gmKeyOnly = store.get<bool>('gmKey', true);
@@ -244,14 +250,14 @@ class GameController extends ChangeNotifier {
     ProBook.load()
         .then((b) {
           pro = b;
-          notifyListeners();
+          _render();
         })
         .catchError((_) {});
     loadPuzzleIndex()
         .then((l) {
           pzCols = l;
           _updateReviewCount();
-          notifyListeners();
+          _render();
         })
         .catchError((_) {});
     // --dart-define=START_MODE=puzzle|games: mở thẳng một chế độ (dùng khi chụp màn hình)
@@ -272,6 +278,8 @@ class GameController extends ChangeNotifier {
     _auto?.cancel();
     an.timer?.cancel();
     tok++; // huỷ các tác vụ đang chờ (máy đáp, tự đi nước…)
+    _pzReq++;
+    _gmReq++;
     engine.dispose();
     online.dispose();
     super.dispose();
@@ -305,7 +313,8 @@ class GameController extends ChangeNotifier {
   Future<void> _settle(int m) => Future.delayed(Duration(milliseconds: moveAnimMs(m) + 30));
 
   // ---------- Tiện ích ----------
-  List<String> histNames() => [for (final h in hist) h.name];
+  /// Ký hiệu cố định của các nước đã đi, để so với sách khai cuộc
+  List<String> histNames() => [for (final h in hist) h.before.moveKey(h.m)];
   Pos get shownPos => _setup?.pos ?? (view >= 0 ? hist[view].before : pos);
   bool get flipped => (userSide == BLACK) != flip;
   SetupState? get _setup => mode == Mode.analysis ? an.setup : null;
@@ -321,7 +330,7 @@ class GameController extends ChangeNotifier {
     final ps = [for (final h in hist) h.before, pos];
     for (var i = ps.length - 1; i >= 0; i--) {
       final c = b.eco[ps[i].key];
-      if (c != null) return OpeningInfo('$c · ${b.names[c] ?? ''}', null);
+      if (c != null) return OpeningInfo(game.ecoName(c, b.names[c] ?? ''), null);
     }
     return null;
   }
@@ -340,7 +349,7 @@ class GameController extends ChangeNotifier {
     if (pro != null || startFen != null) return [];
     if (names.length >= 10) return [];
     final legal = p.legalMoves(), out = <int>{};
-    for (final line in smallBook) {
+    for (final line in game.book) {
       if (line.length <= names.length) continue;
       var ok = true;
       for (var i = 0; i < names.length; i++) {
@@ -351,7 +360,7 @@ class GameController extends ChangeNotifier {
       }
       if (!ok) continue;
       for (final x in legal) {
-        if (p.moveName(x) == line[names.length]) {
+        if (p.moveKey(x) == line[names.length]) {
           out.add(x);
           break;
         }
@@ -362,7 +371,7 @@ class GameController extends ChangeNotifier {
 
   Opening? _oldOpening(List<String> names) {
     Opening? best;
-    for (final o in openings) {
+    for (final o in game.openings) {
       if (o.seq.length > names.length) continue;
       var ok = true;
       for (var i = 0; i < o.seq.length; i++) {
@@ -386,10 +395,10 @@ class GameController extends ChangeNotifier {
 
   // ---------- Luyện khai cuộc theo cây nước đại sư ----------
   /// Các khai cuộc có thể chọn để luyện: "tự do" + mỗi tên trong [openings] một lần
-  static final drillOps = <Opening>[
+  late final drillOps = <Opening>[
     const Opening([], 'Tự do (theo đại sư)', null),
-    for (var i = 0; i < openings.length; i++)
-      if (openings.indexWhere((x) => x.name == openings[i].name) == i) openings[i],
+    for (final (i, o) in game.openings.indexed)
+      if (game.openings.indexWhere((x) => x.name == o.name) == i) o,
   ];
   static const drillMin = 20; // thế cờ có ít hơn số ván này coi như đã ra khỏi sách
 
@@ -432,11 +441,11 @@ class GameController extends ChangeNotifier {
     lastScore = 0;
     moveSerial++;
     for (final nm in op.seq) {
-      final m = pos.legalMoves().where((x) => pos.moveName(x) == nm).firstOrNull;
+      final m = pos.legalMoves().where((x) => pos.moveKey(x) == nm).firstOrNull;
       if (m == null) break;
       final before = pos.clone();
       pos.make(m);
-      hist.add(HistEntry(m, nm, 'ai', before)); // nước dựng sẵn của khai cuộc, không tính là nước của người chơi
+      hist.add(HistEntry(m, before.moveName(m), 'ai', before)); // nước dựng sẵn của khai cuộc, không tính là nước của người chơi
     }
     drill = (name: op.name, ok: 0, tot: 0, fails: 0);
     coach = Coach(
@@ -499,7 +508,7 @@ class GameController extends ChangeNotifier {
         break;
       }
     }
-    final before = pos.clone(), name = pos.moveName(pick.m), capture = pos.b[pick.m >> 7] != 0;
+    final before = pos.clone(), name = pos.moveName(pick.m), capture = pos.captured(pick.m) != 0;
     pos.make(pick.m);
     _moved(pos, pick.m, capture);
     hist.add(HistEntry(pick.m, name, 'ai', before));
@@ -534,7 +543,7 @@ class GameController extends ChangeNotifier {
     }
     drill = (name: d.name, ok: d.ok + (d.fails == 0 ? 1 : 0), tot: d.tot + 1, fails: d.fails);
     final x = ok.x, rank = ok.rank;
-    final before = pos.clone(), capture = pos.b[m >> 7] != 0;
+    final before = pos.clone(), capture = pos.captured(m) != 0;
     pos.make(m);
     _moved(pos, m, capture);
     final lines = [
@@ -697,8 +706,9 @@ class GameController extends ChangeNotifier {
       var userScore = best.score;
       int? reply;
       if (h.m != best.move) {
-        if (after.legalMoves().isEmpty) {
-          userScore = MATE - 1;
+        final end = endScore(after);
+        if (end != null) {
+          userScore = end;
         } else {
           final ra = await engine.analyse(after.clone(), const SearchOpts(timeMs: 500, multipv: 1));
           if (t != tok || ra == null) return;
@@ -772,7 +782,7 @@ class GameController extends ChangeNotifier {
       'Chơi online',
       lines: [
         'Chọn "Tìm đối thủ ngẫu nhiên" để chơi ngay với người đang chờ, hoặc tạo phòng rồi gửi mã phòng cho bạn bè.',
-        'Không cần tài khoản. Trong ván không có gợi ý của máy; sau ván có thể nhờ Pikafish phân tích.',
+        'Không cần tài khoản. Trong ván không có gợi ý của máy; sau ván có thể nhờ ${game.engineName} phân tích.',
       ],
     );
     _render();
@@ -821,7 +831,7 @@ class GameController extends ChangeNotifier {
       selected = -1;
       view = -1;
       if (forward && h.isNotEmpty) {
-        _moved(p, h.last.m, h.last.before.b[h.last.m >> 7] != 0);
+        _moved(p, h.last.m, h.last.before.captured(h.last.m) != 0);
       } else {
         moveSerial++;
       }
@@ -867,7 +877,7 @@ class GameController extends ChangeNotifier {
         lines: [
           if (me != 0 && rm[k(opp)] == true && rm[k(me)] != true) 'Đối thủ muốn chơi ván mới.',
           if (me != 0 && rm[k(me)] == true) 'Đang chờ đối thủ đồng ý chơi ván mới…',
-          'Bấm "Phân tích ván này" để Pikafish chấm từng nước của bạn; các nước sai sẽ vào sổ "Ôn lỗi sai".',
+          'Bấm "Phân tích ván này" để ${game.engineName} chấm từng nước của bạn; các nước sai sẽ vào sổ "Ôn lỗi sai".',
         ],
       );
     }
@@ -890,7 +900,7 @@ class GameController extends ChangeNotifier {
     if (online.st == null) return;
     final ply = hist.length;
     // hiện ngay trên bàn cờ, máy chủ xác nhận sau
-    final before = pos.clone(), name = pos.moveName(m), cap = pos.b[m >> 7] != 0;
+    final before = pos.clone(), name = pos.moveName(m), cap = pos.captured(m) != 0;
     pos.make(m);
     _moved(pos, m, cap);
     hist.add(HistEntry(m, name, 'user', before));
@@ -918,7 +928,7 @@ class GameController extends ChangeNotifier {
     _olLobby();
   }
 
-  /// Chép ván online sang "Đấu với máy" để phân tích bằng Pikafish
+  /// Chép ván online sang "Đấu với máy" để máy phân tích
   Future<void> olAnalyze() async {
     final st = online.st;
     if (st == null) return;
@@ -931,7 +941,7 @@ class GameController extends ChangeNotifier {
       hold: true,
       lines: [
         'Đã chép ván online (${(st['moves'] as List).length} nửa nước) sang "Đấu với máy".',
-        'Bấm "Phân tích ván" để Pikafish chấm từng nước của bạn.',
+        'Bấm "Phân tích ván" để ${game.engineName} chấm từng nước của bạn.',
       ],
     );
   }
@@ -1015,7 +1025,7 @@ class GameController extends ChangeNotifier {
           Coach('Tiếp tục ván cũ', lines: ['Ván cờ trước đã được khôi phục.${gameTitle != null ? ' ($gameTitle)' : ''}']);
       _pendingCoach = null;
       _render();
-      if (hold && pos.side != userSide && pos.legalMoves().isNotEmpty) {
+      if (hold && pos.side != userSide && endScore(pos) == null) {
         // giữ nguyên thế cờ (máy chưa đi tiếp) cho tới khi người chơi bấm phân tích
         state = 'user';
         _pre = null; // chưa tới lượt mình: không có phân tích sẵn để gợi ý
@@ -1035,14 +1045,21 @@ class GameController extends ChangeNotifier {
     }
   }
 
+  static const _drawText = {
+    'repetition': 'Hòa do lặp lại thế cờ 3 lần.',
+    'stalemate': 'Hòa: hết nước đi mà không bị chiếu (pat).',
+    'fifty': 'Hòa: 50 nước không ăn quân, không đi Tốt.',
+    'material': 'Hòa: không bên nào còn đủ quân để chiếu bí.',
+  };
+
   bool _checkOver() {
-    if (pos.legalMoves().isEmpty) {
-      final winner = -pos.side;
-      final inC = pos.inCheck(pos.side);
-      result = GameResult(winner, '${winner == userSide ? 'Bạn thắng! ' : 'Máy thắng. '}${inC ? 'Chiếu bí.' : 'Hết nước đi.'}');
-    } else if (pos.repCount() >= 3) {
-      result = GameResult(0, 'Hòa do lặp lại thế cờ 3 lần.');
-    } else if (hist.length >= 300) {
+    final o = pos.outcome();
+    if (o != null && o.winner != 0) {
+      final w = o.winner;
+      result = GameResult(w, '${w == userSide ? 'Bạn thắng! ' : 'Máy thắng. '}${o.reason == 'mate' ? 'Chiếu bí.' : 'Hết nước đi.'}');
+    } else if (o != null) {
+      result = GameResult(0, _drawText[o.reason]!);
+    } else if (game.maxPly > 0 && hist.length >= game.maxPly) {
       result = GameResult(0, 'Hòa do ván cờ quá dài.');
     }
     if (result != null) {
@@ -1101,7 +1118,7 @@ class GameController extends ChangeNotifier {
     final name = pos.moveName(m), names = histNames();
     final book = bookMoves(before, names);
     final preP = _pre!;
-    final capture = pos.b[m >> 7] != 0;
+    final capture = pos.captured(m) != 0;
     pos.make(m);
     _moved(pos, m, capture);
     final entry = HistEntry(m, name, 'user', before);
@@ -1111,7 +1128,7 @@ class GameController extends ChangeNotifier {
     arrows = [];
     coach = Coach('Thầy đang xem nước của bạn…', busy: true);
     _render();
-    final over = pos.legalMoves().isEmpty;
+    final end = endScore(pos);
     await _settle(m);
     if (t != tok) return;
     final pre = await preP;
@@ -1123,8 +1140,8 @@ class GameController extends ChangeNotifier {
     for (final x in pre.multi) {
       if (x.move == m) found = x;
     }
-    if (over) {
-      userScore = MATE - 1;
+    if (end != null) {
+      userScore = end;
     } else if (found != null) {
       userScore = found.score;
       if (found.pv.length > 1) reply = found.pv[1];
@@ -1238,7 +1255,7 @@ class GameController extends ChangeNotifier {
     if (_checkOver()) return;
     state = 'ai';
     _render();
-    final L = levels[level]!;
+    final L = game.levels[level]!;
     final sw = Stopwatch()..start();
     final names = histNames();
     final p = pos;
@@ -1291,7 +1308,7 @@ class GameController extends ChangeNotifier {
     if (wait > 0) await Future.delayed(Duration(milliseconds: wait));
     if (t != tok) return;
     final before = p.clone(), name = p.moveName(move);
-    final capture = p.b[move >> 7] != 0;
+    final capture = p.captured(move) != 0;
     p.make(move);
     _moved(p, move, capture);
     hist.add(HistEntry(move, name, 'ai', before));
@@ -1470,10 +1487,10 @@ class GameController extends ChangeNotifier {
       }
       return switch (state) {
         'empty' => 'Chưa có thẻ nào',
-        'user' => 'Bài ${pzIdx + 1}: chiếu bí trong $left nước',
+        'user' => pzCur!.win ? 'Bài ${pzIdx + 1}: tìm nước tốt nhất (còn $left nước)' : 'Bài ${pzIdx + 1}: chiếu bí trong $left nước',
         'ai' => 'Máy đang tìm cách đỡ…',
         'fail' => 'Chưa đúng, thử lại nhé',
-        'done' => 'Đã chiếu bí!',
+        'done' => isMate(pos) ? 'Đã chiếu bí!' : 'Đã giải xong!',
         'demo' => 'Đang xem lời giải…',
         _ => '',
       };
@@ -1531,26 +1548,19 @@ class GameController extends ChangeNotifier {
     }
     if (state != 'user' || sq < 0) return;
     final p = pos.b[sq];
+    if (promo.isNotEmpty) return cancelPromo();
     if (selected >= 0) {
-      final m = selected | (sq << 7);
-      if (pos.isLegal(m)) {
-        if (mode == Mode.puzzle) {
-          _onPuzzleMove(m);
-        } else if (mode == Mode.games) {
-          _onGuessMove(m);
-        } else if (mode == Mode.online) {
-          _olMove(m);
-        } else if (mode == Mode.course) {
-          _onCourseMove(m);
-        } else if (mode == Mode.analysis) {
-          anMove(m);
-        } else if (drill != null) {
-          _onDrillMove(m);
-        } else {
-          _onUserMove(m);
-        }
+      final ms = [
+        for (final m in pos.legalMoves())
+          if (moveFrom(m) == selected && moveTo(m) == sq) m,
+      ];
+      if (ms.length > 1) {
+        promo = ms..sort();
+        _promoAt = (tok, hist.length);
+        _render();
         return;
       }
+      if (ms.isNotEmpty) return _playMove(ms.first);
     }
     if (p != 0 && sgn(p) == _mySide) {
       selected = sq == selected ? -1 : sq;
@@ -1561,12 +1571,54 @@ class GameController extends ChangeNotifier {
     _render();
   }
 
+  void _playMove(int m) {
+    if (mode == Mode.puzzle) {
+      _onPuzzleMove(m);
+    } else if (mode == Mode.games) {
+      _onGuessMove(m);
+    } else if (mode == Mode.online) {
+      _olMove(m);
+    } else if (mode == Mode.course) {
+      _onCourseMove(m);
+    } else if (mode == Mode.analysis) {
+      anMove(m);
+    } else if (drill != null) {
+      _onDrillMove(m);
+    } else {
+      _onUserMove(m);
+    }
+  }
+
+  /// Phong cấp: các nước đang chờ người chơi chọn quân (rỗng = không hỏi)
+  List<int> _promo = const [];
+  (int, int) _promoAt = (-1, -1);
+  set promo(List<int> v) => _promo = v;
+
+  /// Ván đã đổi (đối thủ đi, chuyển bài…) thì câu hỏi cũ hết hiệu lực
+  List<int> get promo => _promoAt == (tok, hist.length) && state == 'user' && view < 0 ? _promo : const [];
+
+  void pickPromo(int m) {
+    final ok = promo.contains(m);
+    _promo = const [];
+    if (ok) {
+      _playMove(m);
+    } else {
+      cancelPromo();
+    }
+  }
+
+  void cancelPromo() {
+    _promo = const [];
+    selected = -1;
+    _render();
+  }
+
   List<int> get selectedDests {
     if (selected < 0 || view >= 0 || _setup != null) return const [];
-    return [
+    return {
       for (final m in pos.legalMoves())
-        if ((m & 127) == selected) m >> 7,
-    ];
+        if (moveFrom(m) == selected) moveTo(m),
+    }.toList();
   }
 
   void tapMoveInList(int i) {
@@ -1610,12 +1662,26 @@ class GameController extends ChangeNotifier {
     newGame(keepSide: true);
   }
 
-  void setOptions({bool? warn, bool? threats, bool? hanChars, bool? sound}) {
+  void setOptions({bool? warn, bool? threats, bool? look, bool? sound}) {
     opt.warn = warn ?? opt.warn;
     opt.threats = threats ?? opt.threats;
-    opt.han = hanChars ?? opt.han;
+    opt.look = look ?? opt.look;
     opt.sound = sound ?? opt.sound;
-    store.set('opt', {'warn': opt.warn, 'threats': opt.threats, 'han': opt.han, 'sound': opt.sound});
+    store.set('opt', {'warn': opt.warn, 'threats': opt.threats, game.lookKey: opt.look, 'sound': opt.sound});
+    // tên nước đi nằm ở khắp nơi (danh sách, lời thầy): vào lại chế độ đang mở để dựng lại
+    if (game.applyLook(opt.look) && _mode != null) {
+      final m = _mode!;
+      if (m == Mode.analysis || m == Mode.online) {
+        for (final h in hist) {
+          h.name = h.before.moveName(h.m);
+        }
+        if (m == Mode.analysis && an.setup == null) return anGoto(an.ply);
+      } else {
+        _mode = null;
+        setMode(m);
+        return;
+      }
+    }
     _render();
   }
 
@@ -1642,7 +1708,8 @@ class GameController extends ChangeNotifier {
     result = null;
     if (m == Mode.puzzle) {
       userSide = RED;
-      await openCollection(store.get<String>('pzCol', 'thuc-chien'), store.get<int>('pzIdx', 0));
+      state = 'wait'; // chờ nạp bộ bài
+      await openCollection(store.get<String>('pzCol', game.puzzleDefault), store.get<int>('pzIdx', 0));
     } else if (m == Mode.games) {
       await _gmEnter();
     } else if (m == Mode.online) {
@@ -1746,7 +1813,7 @@ class GameController extends ChangeNotifier {
 
   Future<void> _onReviewMove(int m) async {
     final t = tok, before = pos.clone(), name = pos.moveName(m), c = pzCur!.rv!;
-    final capture = pos.b[m >> 7] != 0;
+    final capture = pos.captured(m) != 0;
     pos.make(m);
     _moved(pos, m, capture);
     hist.add(HistEntry(m, name, 'user', before));
@@ -1762,12 +1829,13 @@ class GameController extends ChangeNotifier {
       final rb = await engine.analyse(before.clone(), const SearchOpts(timeMs: 900, multipv: 1));
       if (t != tok || rb == null) return;
       SearchResult? ra;
-      if (pos.legalMoves().isNotEmpty) {
+      final end = endScore(pos);
+      if (end == null) {
         ra = await engine.analyse(pos.clone(), const SearchOpts(timeMs: 900, multipv: 1));
         if (t != tok) return;
       }
       final sb = rb.multi.isNotEmpty ? rb.multi[0].score : 0;
-      final sa = ra != null && ra.multi.isNotEmpty ? -ra.multi[0].score : MATE;
+      final sa = end ?? (ra != null && ra.multi.isNotEmpty ? -ra.multi[0].score : MATE);
       loss = math.max(0, clampS(sb) - clampS(sa));
       ok = loss <= 40;
     }
@@ -1846,7 +1914,7 @@ class GameController extends ChangeNotifier {
         if (has(items[i]) && (!unsolvedOnly || !isSolved(i))) return loadPuzzle(i);
       }
     }
-    coach = Coach('Không có bài "$t" trong bộ này', lines: ['Hãy chọn bộ khác, ví dụ Vu sư ma đề hoặc Sát trước đại toàn.']);
+    coach = Coach('Không có bài "${game.themeName(t)}" trong bộ này', lines: ['Hãy chọn bộ khác.']);
     _render();
   }
   int get solvedCount => pzCol == null
@@ -1868,7 +1936,7 @@ class GameController extends ChangeNotifier {
       try {
         col = await loadPuzzleCollection(id);
       } catch (_) {
-        col = await loadPuzzleCollection('thuc-chien');
+        col = await loadPuzzleCollection(game.puzzleDefault);
       }
       _pzCache[col.id] = col;
     }
@@ -1921,7 +1989,7 @@ class GameController extends ChangeNotifier {
     pzHinted = false;
     _pzRecorded = false;
     pos = Pos.fromFen(pzCur!.fen);
-    userSide = pzCol!.review ? pos.side : RED;
+    userSide = pos.side;
     hist = [];
     arrows = [];
     selected = -1;
@@ -1943,14 +2011,22 @@ class GameController extends ChangeNotifier {
       _render();
       return;
     }
-    final lines = ['Đỏ đi trước, chiếu bí trong ${pzCur!.n} nước. Máy sẽ chống đỡ bằng nước tốt nhất.'];
-    if (pzCur!.theme != null) lines.add('Đòn: ${pzCur!.theme}. ${themeInfo[pzCur!.theme] ?? ''}');
+    final who = sideName(pos.side), cur = pzCur!;
+    final lines = [
+      cur.win
+          ? '$who đi. Tìm chuỗi ${cur.n} nước tốt nhất để giành lợi thế.'
+          : '$who đi trước, chiếu bí trong ${cur.n} nước. Máy sẽ chống đỡ bằng nước tốt nhất.',
+      if (cur.rating != null) 'Độ khó: ${cur.rating}.',
+      if (cur.theme != null && !cur.win) _themeLine(cur.theme!), // bài tìm nước thắng: không nói trước đòn gì
+    ];
     if (pzCol!.source != null) lines.add('Nguồn: ${pzCol!.title} · ${pzCol!.source}');
     final n0 = _noteAt(0);
     if (n0.isNotEmpty) lines.add('Lời bình gốc: $n0');
     coach = Coach('Bài ${i + 1}${pzCur!.name != null ? ' · ${pzCur!.name}' : ''}', lines: lines);
     _render();
   }
+
+  String _themeLine(String t) => 'Đòn: ${game.themeName(t)}. ${game.themes[t] ?? ''}';
 
   void nextPuzzle() {
     if (pzCol!.review) {
@@ -1982,7 +2058,7 @@ class GameController extends ChangeNotifier {
     if (pzCol!.review) return _onReviewMove(m);
     final t = tok, before = pos.clone(), name = pos.moveName(m);
     final followed = _onSolPath() && hist.length < pzCur!.sol.length && pzCur!.sol[hist.length] == m;
-    final capture = pos.b[m >> 7] != 0;
+    final capture = pos.captured(m) != 0;
     pos.make(m);
     _moved(pos, m, capture);
     hist.add(HistEntry(m, name, 'user', before));
@@ -1992,7 +2068,15 @@ class GameController extends ChangeNotifier {
     coach = Coach('Máy đang tìm cách đỡ…', busy: true);
     _render();
     final left = pzCur!.n - _usedMoves();
-    if (pos.legalMoves().isEmpty) return _puzzleSolved();
+    if (isMate(pos)) return _puzzleSolved();
+    final win = pzCur!.win;
+    if (win && followed && left <= 0) return _puzzleSolved();
+    if (win && !followed) {
+      final r = endScore(pos) == null ? await engine.search(pos.clone(), const SearchOpts(timeMs: 700, multipv: 1)) : null;
+      if (t != tok) return;
+      return _puzzleFail(r?.multi.firstOrNull?.move, null);
+    }
+    if (endScore(pos) != null) return _puzzleFail(null, 'Ván thành hòa: đối phương hết nước đi mà không bị chiếu.');
     if (left <= 0) return _puzzleFail(null, 'Đã hết ${pzCur!.n} nước mà chưa chiếu bí được.');
     int reply;
     if (followed && hist.length < pzCur!.sol.length) {
@@ -2007,13 +2091,13 @@ class GameController extends ChangeNotifier {
     await Future.delayed(Duration(milliseconds: moveAnimMs(m) + 250));
     if (t != tok) return;
     final b2 = pos.clone(), rn = pos.moveName(reply);
-    final cap2 = pos.b[reply >> 7] != 0;
+    final cap2 = pos.captured(reply) != 0;
     pos.make(reply);
     _moved(pos, reply, cap2);
     hist.add(HistEntry(reply, rn, 'ai', b2));
     state = 'user';
     pzHintStep = 0;
-    final lines = [...explain(before, m, short: true), 'Đối phương đỡ: $rn. Còn $left nước nữa để chiếu bí.'];
+    final lines = [...explain(before, m, short: true), 'Đối phương ${win ? 'đáp' : 'đỡ'}: $rn. Còn $left nước nữa${win ? '' : ' để chiếu bí'}.'];
     var note = _noteAt(hist.length - 1);
     if (note.isEmpty) note = _noteAt(hist.length);
     if (note.isNotEmpty) lines.add('Lời bình gốc: $note');
@@ -2027,7 +2111,7 @@ class GameController extends ChangeNotifier {
     final h = hist.last, lines = <String>[];
     if (msg != null) lines.add(msg);
     if (reply != null) {
-      lines.add('Đối phương thoát được bằng ${pos.moveName(reply)} (mũi tên cam).');
+      lines.add('Đối phương ${pzCur!.win ? 'có thể đáp' : 'thoát được bằng'} ${pos.moveName(reply)} (mũi tên cam).');
       arrows = [Arrow(reply, 'bad')];
     }
     lines.add('Bấm "Thử lại" để đi lại nước này, hoặc "Gợi ý" sau khi thử lại.');
@@ -2053,7 +2137,7 @@ class GameController extends ChangeNotifier {
     coach = Coach(
       'Thử lại',
       lines: [
-        pzCol!.review
+        pzCol!.review || pzCur!.win
             ? 'Tìm nước tốt nhất cho ${sideName(pos.side)}. Bấm "Gợi ý" nếu cần.'
             : 'Còn ${pzCur!.n - _usedMoves()} nước để chiếu bí. Hãy tìm nước chiếu mà đối phương không thoát được.',
       ],
@@ -2074,10 +2158,10 @@ class GameController extends ChangeNotifier {
       pzFails > 0 ? 'Bạn giải được sau $pzFails lần thử sai.' : 'Giải đúng ngay lần đầu!',
       'Các nước: ${hist.map((h) => h.name).join(' → ')}',
     ];
-    if (pzCur!.theme != null) lines.add('Đòn: ${pzCur!.theme}. ${themeInfo[pzCur!.theme] ?? ''}');
+    if (pzCur!.theme != null) lines.add(_themeLine(pzCur!.theme!));
     final note = _noteAt(hist.length);
     if (note.isNotEmpty) lines.add('Lời bình gốc: $note');
-    coach = Coach('🎉 Chiếu bí! Xong bài ${pzIdx + 1}', cls: 'best', lines: lines);
+    coach = Coach('🎉 ${isMate(pos) ? 'Chiếu bí!' : 'Chính xác!'} Xong bài ${pzIdx + 1}', cls: 'best', lines: lines);
     _render();
   }
 
@@ -2133,11 +2217,11 @@ class GameController extends ChangeNotifier {
       await Future.delayed(const Duration(milliseconds: 1000));
       if (t != tok) return;
       final b = pos.clone(), nm = pos.moveName(m);
-      coach!.lines.add('${b.side == RED ? 'Đỏ: ' : 'Đen: '}$nm');
-      final cap = pos.b[m >> 7] != 0;
+      coach!.lines.add('${sideName(b.side)}: $nm');
+      final cap = pos.captured(m) != 0;
       pos.make(m);
       _moved(pos, m, cap);
-      hist.add(HistEntry(m, nm, b.side == RED ? 'user' : 'ai', b));
+      hist.add(HistEntry(m, nm, b.side == userSide ? 'user' : 'ai', b));
       final note = _noteAt(hist.length);
       if (note.isNotEmpty) coach!.lines.add('   ↳ $note');
       _render();
@@ -2154,7 +2238,7 @@ class GameController extends ChangeNotifier {
     }
     _recordTheme(false);
     state = 'done';
-    coach!.lines.add('Chiếu bí!${pzCur!.theme != null ? ' ${themeInfo[pzCur!.theme] ?? ''}' : ''}');
+    coach!.lines.add('${isMate(pos) ? 'Chiếu bí!' : 'Hết lời giải.'}${pzCur!.theme != null ? ' ${game.themes[pzCur!.theme] ?? ''}' : ''}');
     _render();
   }
 
@@ -2172,7 +2256,7 @@ class GameController extends ChangeNotifier {
         gmIndex = [];
       }
     }
-    if (mode != Mode.games) return;
+    if (mode != Mode.games || _disposed) return;
     if (gmCol == null) {
       await gmOpenCol(store.get<String?>('gmCol', gmIndex!.isNotEmpty ? gmIndex![0].id : null), store.get<int>('gmGame', 0));
     } else {
@@ -2250,7 +2334,7 @@ class GameController extends ChangeNotifier {
     arrows = [];
     if (forward && hist.isNotEmpty) {
       final last = hist.last;
-      _moved(p, last.m, last.before.b[last.m >> 7] != 0);
+      _moved(p, last.m, last.before.captured(last.m) != 0);
     } else {
       moveSerial++;
     }
@@ -2314,13 +2398,13 @@ class GameController extends ChangeNotifier {
 
   List<String> _gmInfoLines() {
     final g = gmGame!, lines = <String>[];
-    final who = '${g.r ?? 'Đỏ'} (Đỏ) – ${g.b ?? 'Đen'} (Đen)';
+    final who = '${g.r ?? game.red} (${game.red}) – ${g.b ?? game.black} (${game.black})';
     lines.add(
       who +
           (g.res == 1
-              ? ' · Đỏ thắng'
+              ? ' · ${game.red} thắng'
               : g.res == -1
-              ? ' · Đen thắng'
+              ? ' · ${game.black} thắng'
               : g.res == 0
               ? ' · Hòa'
               : ''),
@@ -2393,7 +2477,9 @@ class GameController extends ChangeNotifier {
     if (t != tok || ra == null) return;
     final rb = await engine.analyse(pb, const SearchOpts(timeMs: 900, multipv: 1));
     if (t != tok || rb == null) return;
-    final sa = ra.multi.isEmpty ? MATE : -ra.multi[0].score, sb = rb.multi.isEmpty ? MATE : -rb.multi[0].score;
+    // hết ván ở thế đó thì máy không trả nước nào: lấy điểm theo kết quả
+    int score(Pos p, SearchResult r) => endScore(p) ?? (r.multi.isEmpty ? MATE : -r.multi[0].score);
+    final sa = score(pa, ra), sb = score(pb, rb);
     final diff = clampS(sb) - clampS(sa);
     String verdict, c;
     if (diff <= 30) {
@@ -2425,15 +2511,15 @@ class GameController extends ChangeNotifier {
     for (var k = 0; k < gmPly; k++) {
       p.make(gmMoves[k]);
     }
-    if (p.legalMoves().isEmpty) {
+    if (endScore(p) != null) {
       coach = Coach('Ván đã kết thúc ở thế này', lines: ['Hãy lùi về một thế cờ trước đó rồi bấm "Đánh tiếp với máy".']);
       _render();
       return;
     }
     final side = g.res == 1 ? RED : (g.res == -1 ? BLACK : p.side);
     final res = switch (g.res) {
-      1 => 'Đỏ thắng',
-      -1 => 'Đen thắng',
+      1 => '${game.red} thắng',
+      -1 => '${game.black} thắng',
       0 => 'hòa',
       _ => '',
     };

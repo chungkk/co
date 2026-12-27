@@ -46,6 +46,7 @@ class MoveNode {
 
 class SetupState {
   final Pos pos;
+  String get fen => game.setupFen(pos.b, pos.side);
 
   /// Quân đang cầm (0 = tẩy, null = dời quân trên bàn)
   int? tool;
@@ -68,8 +69,6 @@ class AnalysisState {
   ({String? fen, List<int> moves, int ply})? pending;
   MoveNode get at => ply > 0 ? line[ply - 1] : root!;
 }
-
-String pieceLabel(int p, bool hanChars) => hanChars ? han[absT(p)]![p > 0 ? 0 : 1] : viet[absT(p)]!;
 
 // ---------- Xoay bàn, tua, tự phát ván ----------
 extension NavX on GameController {
@@ -167,7 +166,7 @@ extension NavX on GameController {
     arrows = [];
     if (forward && hist.isNotEmpty) {
       final last = hist.last;
-      _moved(p, last.m, last.before.b[last.m >> 7] != 0);
+      _moved(p, last.m, last.before.captured(last.m) != 0);
     } else {
       moveSerial++;
     }
@@ -360,7 +359,7 @@ extension CourseX on GameController {
     while (k < a.length && k < b.length && a[k] == b[k]) {
       p.make(b[k++]);
     }
-    return k < b.length ? 'Nước ${k ~/ 2 + 1}, ${k.isOdd ? 'Đen' : 'Đỏ'}: ${p.moveName(b[k])}' : 'Dừng sớm hơn';
+    return k < b.length ? 'Nước ${k ~/ 2 + 1}, ${k.isOdd ? game.black : game.red}: ${p.moveName(b[k])}' : 'Dừng sớm hơn';
   }
 
   String _csStat(Pos p, int m) {
@@ -387,7 +386,7 @@ extension CourseX on GameController {
       lines.addAll(explain(h.before, h.m).map((x) => '• $x'));
       if (ply == cs.moves.length) lines.add('Hết biến. Từ đây ván cờ rẽ nhiều hướng: bấm nút kính lúp để tự phân tích tiếp.');
     }
-    coach = Coach(ply == 0 ? csTitle : '${ply.isOdd ? 'Đỏ' : 'Đen'}: ${hist.last.name}', lines: lines);
+    coach = Coach(ply == 0 ? csTitle : '${ply.isOdd ? game.red : game.black}: ${hist.last.name}', lines: lines);
     _render();
   }
 
@@ -644,11 +643,13 @@ extension AnalysisX on GameController {
   }
 
   void _anShow() {
-    final over = pos.legalMoves().isEmpty, chk = pos.inCheck(pos.side);
+    final end = endScore(pos), over = end != null, chk = pos.inCheck(pos.side);
     coach = Coach(
-      over ? (chk ? 'Chiếu bí' : 'Hết nước đi') : '${chk ? 'Chiếu tướng! ' : ''}Đến lượt ${sideName(pos.side)}',
+      over
+          ? (chk ? 'Chiếu bí' : (end != 0 ? 'Hết nước đi' : 'Hòa'))
+          : '${chk ? game.checkWord : ''}Đến lượt ${sideName(pos.side)}',
       lines: [
-        if (over) '${sideName(-pos.side)} thắng.' else if (pos.repCount() >= 3) 'Thế cờ này đã lặp lại 3 lần.',
+        if (over) end != 0 ? '${sideName(-pos.side)} thắng.' : 'Ván hòa.' else if (pos.repCount() >= 3) 'Thế cờ này đã lặp lại 3 lần.',
         if (hist.isNotEmpty) ...[
           'Vừa đi: ${hist.last.name}.',
           for (final x in explain(hist.last.before, hist.last.m)) '• $x',
@@ -661,7 +662,7 @@ extension AnalysisX on GameController {
 
   void _anRun() {
     an.timer?.cancel();
-    if (!an.on || an.setup != null || pos.legalMoves().isEmpty) return;
+    if (!an.on || an.setup != null || endScore(pos) != null) return;
     final key = '${pos.toFen()}|${an.ms}', hit = an.cache[key];
     if (hit != null) return _anResult(hit.$1, hit.$2);
     final t = tok;
@@ -688,7 +689,7 @@ extension AnalysisX on GameController {
   /// Điểm theo phía Đỏ
   String anScore(int s) {
     final r = s * pos.side;
-    if (r.abs() > MATE - 500) return '${r > 0 ? 'Đỏ' : 'Đen'} sát sau ${((MATE - r.abs()) / 2).ceil()}';
+    if (r.abs() > MATE - 500) return '${r > 0 ? game.red : game.black} sát sau ${((MATE - r.abs()) / 2).ceil()}';
     return '${r > 0
         ? '+'
         : r < 0
@@ -753,13 +754,13 @@ extension AnalysisX on GameController {
 
   /// Kỳ phổ của đường đang xem, nhập lại được ở cả app và web
   String anExport() {
-    final p = _anStart(), out = StringBuffer('Kỳ phổ cờ tướng\n');
-    if (an.fen != null) out.writeln(an.fen);
+    final p = _anStart(), out = StringBuffer('Kỳ phổ ${lc(game.title)}\n');
+    if (an.fen != null) out.writeln(game.fenText(an.fen!));
     var row = '', no = 1;
     for (var i = 0; i < an.line.length; i++) {
       final red = p.side == RED;
       if (red || i == 0) row = '$no. ${red ? '' : '... '}';
-      row += '${p.moveName(an.line[i].m)}   ';
+      row += '${p.moveKey(an.line[i].m)}   ';
       p.make(an.line[i].m);
       if (!red || i == an.line.length - 1) {
         out.writeln(row.trim());
@@ -807,7 +808,7 @@ extension AnalysisX on GameController {
     } else {
       // mỗi bên chỉ có một Tướng: đặt chỗ mới thì bỏ chỗ cũ
       if (absT(tool) == K) {
-        for (var i = 0; i < 90; i++) {
+        for (var i = 0; i < b.length; i++) {
           if (b[i] == tool) b[i] = 0;
         }
       }
@@ -831,9 +832,7 @@ extension AnalysisX on GameController {
 
   void setupEmpty() {
     final u = an.setup!;
-    u.pos.b.fillRange(0, 90, 0);
-    u.pos.b[85] = K;
-    u.pos.b[3] = -K;
+    game.setupEmpty(u.pos.b);
     u.from = -1;
     _setupShow();
   }
@@ -852,7 +851,7 @@ extension AnalysisX on GameController {
   }
 
   void setupDone() {
-    final fen = an.setup!.pos.toFen();
+    final fen = an.setup!.fen;
     if (checkSetup(fen) != null) return;
     _anLoad(fen == Pos.start().toFen() ? null : fen, [], 0);
     anGoto(0);
@@ -860,7 +859,7 @@ extension AnalysisX on GameController {
 
   void _setupShow() {
     final u = an.setup!;
-    u.err = checkSetup(u.pos.toFen());
+    u.err = checkSetup(u.fen);
     selected = u.from;
     moveSerial++;
     coach = Coach(
@@ -938,14 +937,14 @@ extension BackupX on GameController {
       final v = store.get<dynamic>(k, null);
       if (v != null) data[k] = v;
     }
-    return jsonEncode({'app': 'cotuong', 'version': 1, 'saved': DateTime.now().toUtc().toIso8601String(), 'data': data});
+    return jsonEncode({'app': game.backupApp, 'version': 1, 'saved': DateTime.now().toUtc().toIso8601String(), 'data': data});
   }
 
   /// Đọc file sao lưu; null nếu không phải file của app này
   BackupPlan? readBackup(String text) {
     try {
       final d = jsonDecode(text);
-      if (d is! Map || d['app'] != 'cotuong') return null;
+      if (d is! Map || d['app'] != game.backupApp) return null;
       final good = <String, dynamic>{}, bad = <String>[];
       for (final e in (d['data'] as Map<String, dynamic>).entries) {
         var ok = false;

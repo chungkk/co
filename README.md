@@ -1,6 +1,6 @@
 # Cờ: luyện cùng máy
 
-Nhiều môn cờ trong một trang, hiện có cờ tướng và cờ vua. Web tĩnh (HTML/CSS/JS thuần), deploy tại https://co.halle.biz qua Coolify trên `oracle-a1`. App iOS (`app/`) hiện chỉ có cờ tướng.
+Nhiều môn cờ trong một trang, hiện có cờ tướng và cờ vua. Web tĩnh (HTML/CSS/JS thuần), deploy tại https://co.halle.biz qua Coolify trên `oracle-a1`. App iOS (`app/`) có năm môn: cờ tướng và cờ vua (đủ chức năng như web), cờ úp, caro, cờ vây (đấu máy hoặc hai người một máy, chưa có online).
 
 Khung dùng chung:
 - `site/js/boot.js`: màn chọn môn; `?mon=tuong|vua` nạp gói của môn đó. Link mời cũ `?p=MÃ` (không có `mon`) là phòng cờ tướng.
@@ -21,7 +21,7 @@ Thêm môn cờ mới (loại đi quân, một nước = ô đi → ô đến):
 Chạy thử: `cd site && python3 -m http.server 8765`
 
 ## Chơi online (không cần tài khoản)
-`server/online.js` (chạy chung tiến trình với `server/engine-server.js`): phòng chơi trong bộ nhớ, máy chủ kiểm tra luật (dùng chung engine với bản web) và đồng hồ. Trường `game` (`tuong`, `vua`) chọn môn; không gửi là cờ tướng (app iOS và trang cũ).
+`server/online.js` (chạy chung tiến trình với `server/engine-server.js`): phòng chơi trong bộ nhớ, máy chủ kiểm tra luật (dùng chung engine với bản web) và đồng hồ. Trường `game` (`tuong`, `vua`) chọn môn; không gửi là cờ tướng (app iOS bản cũ và trang cũ).
 - `POST /api/online/quick|new|join|act`, trạng thái qua Server-Sent Events `GET /api/online/events?room=&token=` (nginx tắt đệm cho đường này).
 - Mỗi máy tự sinh token bí mật (localStorage / SharedPreferences) để vào lại ván; tên hiển thị tự chọn. Link mời: `https://co.halle.biz/?mon=tuong&p=MÃPHÒNG`.
 - Đồng hồ 3+2, 5+3, 10+5, 15+10, 30+0; hết giờ thua. Xin hòa, đầu hàng, ván mới (đổi bên), người thứ ba vào phòng là người xem.
@@ -62,3 +62,9 @@ Nguồn: [database.lichess.org](https://database.lichess.org/). Bài tập và t
 - Học khai cuộc: thẻ nhớ `cotuong.course` theo `mã biến:r|b` (bên cầm quân), giãn lịch như sổ lỗi sai; đi đúng trọn biến ở hai kỳ ôn khác nhau thì tính là đã thuộc. Luyện từ giữa biến hoặc trước hạn không đẩy lịch.
 - Phân tích: cây nước có nhánh (`cotuong.analysis`), 3 phương án từ `/api/analyse`. Thế cờ tự xếp phải qua `Notation.checkSetup`.
 - Sao lưu: file JSON gồm các khóa liệt kê trong `BACKUP` (`site/js/app.js`), không có mã bí mật chơi online. Thêm khóa lưu trữ mới thì thêm vào đó kèm hàm kiểm tra kiểu.
+
+## App iOS: thêm môn cờ
+- Môn đủ chức năng (sách khai cuộc, bài tập, ván hay, online): luật ở `app/lib/engine/`, phần chữ và dữ liệu là một `GameDef` trong `app/lib/game/<môn>/`, thêm vào `gameDefs`.
+- Môn gọn: thư mục `app/lib/lite/<môn>/` gồm `engine.dart` (luật và máy, chạy ở isolate riêng) và một lớp kế thừa `LiteGame`; thêm vào `hubEntries` trong `app/lib/ui/hub.dart`.
+- Máy cờ úp chỉ nhận những gì bên đó được phép biết (`UpGame.pool`), không được gửi quân thật dưới quân úp.
+- Mở thẳng một môn khi thử: `flutter run --dart-define=START_GAME=vua` (`tuong`, `up`, `caro`, `vay`, `hub`).

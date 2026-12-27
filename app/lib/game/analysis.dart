@@ -2,25 +2,34 @@
 import 'dart:math' as math;
 
 import '../engine/engine.dart';
+import 'game_def.dart';
 
 int sgn(int p) => p > 0 ? 1 : -1;
 int absT(int p) => p > 0 ? p : -p;
-int pval(int p) => absT(p) == K ? 10000 : VAL[absT(p)];
-String nameOf(int p) => PIECE_NAME[absT(p)];
-String sideName(int s) => s == RED ? 'Đỏ' : 'Đen';
-int rowOf(int sq) => sq ~/ 9;
-int colOf(int sq) => sq % 9;
-int relRow(int sq, int s) => s > 0 ? rowOf(sq) : 9 - rowOf(sq);
+int pval(int p) => absT(p) == K ? 10000 : rules.val[absT(p)];
+String nameOf(int p) => rules.pieceName[absT(p)];
+int rowOf(int sq) => sq ~/ rules.cols;
+int colOf(int sq) => sq % rules.cols;
+int relRow(int sq, int s) => s > 0 ? rowOf(sq) : rules.rows - 1 - rowOf(sq);
 int clampS(int s) => s.clamp(-2500, 2500);
 String lc(String s) => s.isEmpty ? s : s[0].toLowerCase() + s.substring(1);
+
+/// Ván đã kết thúc ở thế này: điểm của bên vừa đi (thắng / hòa); null = chưa hết. Lặp lại thế cờ không tính.
+int? endScore(Pos pos) {
+  final o = pos.outcome();
+  if (o == null || o.reason == 'repetition') return null;
+  return o.winner == 0 ? 0 : (o.winner == -pos.side ? MATE - 1 : 1 - MATE);
+}
+
+bool isMate(Pos pos) => endScore(pos) == MATE - 1;
 
 /// Các quân của [side] có thể ăn ô [sq] (bỏ qua ghim)
 List<int> attackers(Pos pos, int sq, int side) {
   final b = pos.b, saved = b[sq];
-  b[sq] = -side * P; // đặt tạm quân đối phương để sinh nước ăn
+  b[sq] = -side * rules.pawn; // đặt tạm quân đối phương để sinh nước ăn
   final out = <int>[];
   for (final m in pos.gen(true, side)) {
-    if ((m >> 7) == sq) out.add(m & 127);
+    if (moveTo(m) == sq && !out.contains(m & 127)) out.add(m & 127);
   }
   b[sq] = saved;
   return out;
@@ -39,7 +48,7 @@ bool isHanging(Pos pos, int sq) {
 
 List<int> hangingSet(Pos pos, int side) {
   final out = <int>[];
-  for (var sq = 0; sq < 90; sq++) {
+  for (var sq = 0; sq < rules.cells; sq++) {
     final p = pos.b[sq];
     if (p != 0 && sgn(p) == side && isHanging(pos, sq)) out.add(sq);
   }
@@ -73,11 +82,12 @@ String fmtInt(int n) {
 /// Giải thích một nước đi bằng lời
 List<String> explain(Pos pos, int m, {int? score, bool short = false}) {
   final out = <String>[];
-  final f = m & 127, t = m >> 7, p = pos.b[f], q = pos.b[t], me = sgn(p);
+  final f = m & 127, t = moveTo(m), p = pos.b[f], q = pos.captured(m), me = sgn(p);
   final after = pos.clone()..make(m);
-  final oppLegal = after.legalMoves().length;
+  final end = endScore(after);
   final check = after.inCheck(after.side);
-  if (oppLegal == 0) return ['Chiếu bí, kết thúc ván cờ!'];
+  if (end != null) return [end != 0 ? 'Chiếu bí, kết thúc ván cờ!' : 'Ván kết thúc hòa.'];
+  out.addAll(game.special(pos, m));
   if (score != null && score > MATE - 500) {
     out.add('Có đường chiếu bí: thắng sau ${((MATE - score) / 2).ceil()} nước nếu đi chính xác.');
   }
@@ -93,8 +103,8 @@ List<String> explain(Pos pos, int m, {int? score, bool short = false}) {
       out.add('Ăn ${nameOf(q)}.');
     }
   }
-  if (check) out.add('Chiếu Tướng, buộc đối phương phải đỡ.');
-  if (short) return out.isNotEmpty ? out : [positional(pos, m)];
+  if (check) out.add('Chiếu ${game.king}, buộc đối phương phải đỡ.');
+  if (short) return out.isNotEmpty ? out : [game.positional(pos, m)];
   final oppBefore = hangingSet(pos, -me), oppAfter = hangingSet(after, -me);
   final newT = oppAfter.where((s) => !oppBefore.contains(s)).toList();
   if (newT.length >= 2) {
@@ -106,50 +116,14 @@ List<String> explain(Pos pos, int m, {int? score, bool short = false}) {
   if (myBefore.contains(f) && !myAfter.contains(t)) out.add('Đưa ${nameOf(p)} ra khỏi chỗ bị đe dọa.');
   final saved = myBefore.where((s) => s != f && after.b[s] == pos.b[s] && !myAfter.contains(s)).toList();
   if (saved.isNotEmpty) out.add('Bảo vệ ${listNames(pos, saved)} đang bị đe dọa.');
-  if (out.length < 2) out.add(positional(pos, m));
+  if (out.length < 2) out.add(game.positional(pos, m));
   return out;
-}
-
-String positional(Pos pos, int m) {
-  final f = m & 127, t = m >> 7, p = pos.b[f], me = sgn(p), tp = absT(p);
-  final fr = relRow(f, me), tr = relRow(t, me), tc = colOf(t);
-  bool ownPawnOnFile() {
-    for (var r = 0; r < 10; r++) {
-      if (pos.b[r * 9 + tc] == me * P) return true;
-    }
-    return false;
-  }
-
-  switch (tp) {
-    case R:
-      if (fr == 9 && (colOf(f) == 0 || colOf(f) == 8)) return 'Ra Xe sớm: Xe mạnh nhất bàn cờ, đừng để Xe nằm im ở góc.';
-      if (tr <= 4 && fr > 4) return 'Xe qua sông, uy hiếp hậu phương đối phương.';
-      if (!ownPawnOnFile()) return 'Đưa Xe vào đường mở để kiểm soát cả cột.';
-      return 'Đưa Xe tới vị trí hoạt động hơn.';
-    case N:
-      if (fr == 9) return 'Phát triển Mã ra trận, đồng thời bảo vệ Tốt.';
-      if (tr <= 4) return 'Mã tiến sang phía đối phương, chuẩn bị tấn công.';
-      return 'Điều Mã tới vị trí tốt hơn (chú ý đừng để bị cản chân mã).';
-    case C:
-      if (tc == 4 && colOf(f) != 4) return 'Pháo đầu: nhắm thẳng vào trung lộ và Tướng đối phương.';
-      return 'Đưa Pháo tới vị trí hoạt động hơn, tìm "ngòi" để tấn công.';
-    case P:
-      if (tr == 4 && fr == 5) return 'Tốt qua sông: từ giờ được đi ngang, trở thành mối đe dọa.';
-      if (fr >= 5 && (tc == 2 || tc == 6)) return 'Tiến Tốt mở đường cho Mã.';
-      return 'Tiến Tốt, tăng sức ép.';
-    case A:
-    case B:
-      return 'Củng cố phòng thủ quanh Tướng.';
-    case K:
-      return 'Đưa Tướng tránh khỏi đường bị tấn công.';
-  }
-  return 'Cải thiện thế cờ.';
 }
 
 /// Thời gian quân trượt trên bàn (ms), tỷ lệ với quãng đường. Dùng chung cho
 /// hiệu ứng bàn cờ và thời điểm phát tiếng quân chạm bàn.
 int moveAnimMs(int m) {
-  final f = m & 127, t = m >> 7;
-  final dr = (f ~/ 9 - t ~/ 9).abs(), dc = (f % 9 - t % 9).abs();
+  final f = m & 127, t = moveTo(m);
+  final dr = (rowOf(f) - rowOf(t)).abs(), dc = (colOf(f) - colOf(t)).abs();
   return (190 + 38 * math.sqrt(dr * dr + dc * dc)).clamp(210, 420).round();
 }

@@ -1,7 +1,7 @@
 name: co_tuong
-description: "Cờ Tướng: luyện cùng máy, có thầy chỉ nước"
+description: "Cờ: cờ tướng, cờ vua, cờ úp, caro, cờ vây, chơi với máy và bạn bè"
 publish_to: 'none'
-version: 1.1.0+3
+version: 1.2.0+4
 
 environment:
   sdk: ^3.13.7
@@ -25,6 +25,9 @@ flutter:
     - assets/data/
     - assets/data/puzzles/
     - assets/data/games/
+    - assets/data/vua/
+    - assets/data/vua/puzzles/
+    - assets/data/vua/games/
     - assets/sfx/
   fonts:
     - family: BeVietnamPro
