@@ -47,9 +47,10 @@ Future<bool> shareFile(BuildContext context, String name, String text, String mi
   }
 }
 
-/// Màn hình dọc: bàn cờ và các thẻ nằm chung một cột cuộn, nên phải đưa bàn cờ trở lại tầm mắt
+/// iPhone dọc: bàn cờ và các thẻ nằm chung một cột cuộn, nên phải đưa bàn cờ trở lại tầm mắt.
+/// Màn hình rộng (iPad, iPhone ngang) bàn cờ luôn đứng yên.
 void showBoard(BuildContext context) {
-  if (MediaQuery.orientationOf(context) == Orientation.landscape) return;
+  if (MediaQuery.sizeOf(context).width >= 600) return;
   Scrollable.maybeOf(context)?.position.animateTo(0, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
 }
 

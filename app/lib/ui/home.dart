@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../engine/engine.dart';
 import '../game/analysis.dart';
@@ -21,60 +22,66 @@ class HomePage extends StatelessWidget {
       listenable: g,
       builder: (context, _) {
         final pal = context.pal;
-        return Scaffold(
-          appBar: AppBar(
-            titleSpacing: 16,
-            title: Row(
-              children: [
-                const Logo(size: 36),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text('Cờ Tướng', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700, letterSpacing: -0.2)),
-                      Text(
-                        switch (g.mode) {
-                          Mode.play => 'Luyện cùng máy, có thầy chỉ nước',
-                          Mode.puzzle => 'Bài tập sát cục',
-                          Mode.games => 'Ván đại sư',
-                          Mode.online => 'Chơi online với người khác',
-                          Mode.course => 'Học khai cuộc',
-                          Mode.analysis => 'Phòng phân tích',
-                        },
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: 12, color: pal.muted),
-                      ),
-                    ],
+        // chiều cao bàn phím ảo đang che (thân Scaffold đã trừ phần này)
+        final kb = MediaQuery.viewInsetsOf(context).bottom;
+        return HardwareKeys(
+          g: g,
+          child: Scaffold(
+            appBar: AppBar(
+              titleSpacing: 16,
+              title: Row(
+                children: [
+                  const Logo(size: 36),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('Cờ Tướng', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700, letterSpacing: -0.2)),
+                        Text(
+                          switch (g.mode) {
+                            Mode.play => 'Luyện cùng máy, có thầy chỉ nước',
+                            Mode.puzzle => 'Bài tập sát cục',
+                            Mode.games => 'Ván đại sư',
+                            Mode.online => 'Chơi online với người khác',
+                            Mode.course => 'Học khai cuộc',
+                            Mode.analysis => 'Phòng phân tích',
+                          },
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 12, color: pal.muted),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
+                ],
+              ),
+              actions: [
+                if (g.mode == Mode.play)
+                  TextButton.icon(
+                    onPressed: () => _confirmNewGame(context),
+                    style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8)),
+                    icon: const Icon(Icons.add_circle_outline, size: 20),
+                    label: const Text('Ván mới', style: TextStyle(fontWeight: FontWeight.w600)),
+                  ),
+                IconButton(tooltip: 'Tùy chọn', icon: const Icon(Icons.tune), onPressed: () => showSettings(context, g)),
+                const SizedBox(width: 4),
               ],
             ),
-            actions: [
-              if (g.mode == Mode.play)
-                TextButton.icon(
-                  onPressed: () => _confirmNewGame(context),
-                  style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8)),
-                  icon: const Icon(Icons.add_circle_outline, size: 20),
-                  label: const Text('Ván mới', style: TextStyle(fontWeight: FontWeight.w600)),
-                ),
-              IconButton(tooltip: 'Tùy chọn', icon: const Icon(Icons.tune), onPressed: () => showSettings(context, g)),
-              const SizedBox(width: 4),
-            ],
-          ),
-          body: SafeArea(
-            bottom: false,
-            child: LayoutBuilder(
-              builder: (context, box) {
-                final w = box.maxWidth, h = box.maxHeight;
-                if (w > h && w >= 600) return _landscape(context, w, h);
-                if (w >= 600) return _tabletPortrait(context, w, h);
-                return _phone(context);
-              },
+            body: SafeArea(
+              bottom: false,
+              child: LayoutBuilder(
+                builder: (context, box) {
+                  final w = box.maxWidth, h = box.maxHeight;
+                  // theo cỡ cửa sổ, không theo phần còn trống: bàn phím ảo mở lên không được đổi bố cục
+                  if (_useRail(context)) return _landscape(context, w, h, kb);
+                  if (w >= 600) return _tabletPortrait(context, w, h, kb);
+                  return _phone(context, w, h + kb);
+                },
+              ),
             ),
+            bottomNavigationBar: _useRail(context) ? null : _bottomNav(),
           ),
-          bottomNavigationBar: _useRail(context) ? null : _bottomNav(),
         );
       },
     );
@@ -136,58 +143,91 @@ class HomePage extends StatelessWidget {
     ),
   );
 
-  // iPhone dọc: một cột cuộn
-  Widget _phone(BuildContext context) => ListView(
-    padding: const EdgeInsets.fromLTRB(10, 0, 10, 24),
-    children: [
-      if (g.mode == Mode.play) PlayControls(g: g),
-      // đang xếp thế cờ: thu bàn lại để thấy cả hai hàng quân chọn
-      Center(child: _boardBlock(maxWidth: g.mode == Mode.analysis && g.an.setup != null ? 330 : double.infinity)),
-      const SizedBox(height: 10),
-      ..._controls(),
-      const SizedBox(height: 12),
-      ..._details(),
-    ],
-  );
+  // iPad để xa mắt hơn: chữ ở các bảng to thêm một chút, vẫn theo cỡ chữ người dùng đặt trong máy
+  Widget _panelText(BuildContext context, Widget child) {
+    final short = MediaQuery.sizeOf(context).shortestSide;
+    if (short < 700) return child;
+    final base = MediaQuery.textScalerOf(context).scale(14) / 14;
+    return MediaQuery(
+      data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(base * (short >= 1000 ? 1.12 : 1.05))),
+      child: child,
+    );
+  }
 
-  // iPad dọc: bàn cờ lớn ở giữa, bên dưới chia hai cột
-  Widget _tabletPortrait(BuildContext context, double w, double h) {
-    final boardW = math.min(math.min(w - 48, 680.0), (h - 420) * 900 / 1100);
+  // iPhone dọc, cửa sổ hẹp trên iPad: một cột cuộn
+  Widget _phone(BuildContext context, double w, double h) {
+    var boardW = double.infinity;
+    // nửa màn hình iPad rộng gần bằng chiều cao: chừa chỗ cho nút gợi ý và lời thầy bên dưới bàn cờ
+    if (w >= 480) boardW = math.max(320, (h - 250) * 900 / 1100);
+    // đang xếp thế cờ: thu bàn lại để thấy cả hai hàng quân chọn
+    if (g.mode == Mode.analysis && g.an.setup != null) boardW = 330;
     return ListView(
-      padding: const EdgeInsets.fromLTRB(24, 4, 24, 32),
+      padding: const EdgeInsets.fromLTRB(10, 0, 10, 24),
       children: [
-        Center(
-          child: ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: math.max(boardW, 560)),
-            child: g.mode == Mode.play ? PlayControls(g: g) : const SizedBox.shrink(),
+        if (g.mode == Mode.play) PlayControls(g: g),
+        Center(child: _boardBlock(maxWidth: boardW)),
+        const SizedBox(height: 10),
+        ..._controls(),
+        const SizedBox(height: 12),
+        ..._details(),
+      ],
+    );
+  }
+
+  // iPad dọc: bàn cờ đứng yên phía trên, bên dưới là hai cột cuộn riêng
+  Widget _tabletPortrait(BuildContext context, double w, double h, double kb) {
+    final reserve = h >= 1100 ? 440.0 : 400.0;
+    final boardW = math.max(240.0, math.min(math.min(w - 48, 760.0), (h - reserve) * 900 / 1100));
+    Widget col(String key, List<Widget> children, EdgeInsets pad) => Expanded(
+      child: ListView(key: PageStorageKey('$key-${g.mode.name}'), primary: false, padding: pad, children: children),
+    );
+    return Column(
+      children: [
+        // đang gõ chữ: nhường chỗ của bàn cờ cho hai cột, không thì ô nhập bị bàn phím che
+        Offstage(
+          offstage: kb > 0,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(24, 4, 24, 0),
+            child: Column(
+              children: [
+                if (g.mode == Mode.play)
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: math.max(boardW, 560)),
+                    child: PlayControls(g: g),
+                  ),
+                _boardBlock(maxWidth: boardW),
+              ],
+            ),
           ),
         ),
-        Center(child: _boardBlock(maxWidth: boardW)),
-        const SizedBox(height: 18),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: _controls()),
+        const SizedBox(height: 10),
+        Expanded(
+          child: _panelText(
+            context,
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                col('dieu-khien', _controls(), const EdgeInsets.fromLTRB(24, 4, 8, 24)),
+                col('chi-tiet', _details(), const EdgeInsets.fromLTRB(8, 4, 24, 24)),
+              ],
             ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: _details()),
-            ),
-          ],
+          ),
         ),
       ],
     );
   }
 
   // Ngang: thanh chế độ bên trái, bàn cờ cao hết màn hình, bảng bên phải
-  Widget _landscape(BuildContext context, double w, double h) {
+  Widget _landscape(BuildContext context, double w, double h, double kb) {
     final extended = w >= 1200;
     final railW = extended ? 200.0 : 96.0;
     final evalH = NavBar.height + (_hasEval ? 24.0 : 0.0);
-    var boardW = (h - 24 - evalH) * 900 / 1100;
+    // tính theo chiều cao khi không có bàn phím ảo: gõ chữ thì bàn cờ giữ nguyên cỡ, chỉ bị che phần dưới
+    var boardW = (h + kb - 24 - evalH) * 900 / 1100;
     final panelW = (w - railW - boardW - 48).clamp(0.0, 520.0);
-    if (panelW < 340) boardW = math.max(240, w - railW - 340 - 48);
+    // cửa sổ hẹp gần vuông: nhường thêm bề ngang cho bàn cờ
+    final minPanel = w < 900 ? 290.0 : 340.0;
+    if (panelW < minPanel) boardW = math.max(240, w - railW - minPanel - 48);
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -197,21 +237,28 @@ class HomePage extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Padding(
+              SingleChildScrollView(
+                primary: false,
+                physics: const NeverScrollableScrollPhysics(),
                 padding: const EdgeInsets.fromLTRB(16, 4, 8, 16),
                 child: _boardBlock(maxWidth: boardW),
               ),
               Flexible(
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 520),
-                  child: ListView(
-                    padding: const EdgeInsets.fromLTRB(8, 4, 16, 24),
-                    children: [
-                      if (g.mode == Mode.play) PlayControls(g: g),
-                      ..._controls(),
-                      const SizedBox(height: 12),
-                      ..._details(),
-                    ],
+                  child: _panelText(
+                    context,
+                    ListView(
+                      key: PageStorageKey('bang-${g.mode.name}'),
+                      primary: false,
+                      padding: const EdgeInsets.fromLTRB(8, 4, 16, 24),
+                      children: [
+                        if (g.mode == Mode.play) PlayControls(g: g),
+                        ..._controls(),
+                        const SizedBox(height: 12),
+                        ..._details(),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -225,7 +272,10 @@ class HomePage extends StatelessWidget {
   List<Widget> _controls() => [
     StatusLine(g: g),
     const SizedBox(height: 8),
-    if (const [Mode.play, Mode.puzzle, Mode.games].contains(g.mode)) ...[ActionButtons(g: g), const SizedBox(height: 12)], // không gợi ý khi chơi online
+    if (const [Mode.play, Mode.puzzle, Mode.games].contains(g.mode)) ...[
+      ActionButtons(g: g),
+      const SizedBox(height: 12),
+    ], // không gợi ý khi chơi online
     if (g.mode == Mode.analysis) ...[AnalysisCard(g: g), const SizedBox(height: 12)], // kết quả máy phải thấy ngay dưới bàn cờ
     CoachCard(g: g),
     if (g.mode == Mode.online) ...[const SizedBox(height: 12), OnlineCard(g: g)],
@@ -451,8 +501,7 @@ class StatusLine extends StatefulWidget {
 }
 
 class _StatusLineState extends State<StatusLine> with SingleTickerProviderStateMixin {
-  late final AnimationController _blink = AnimationController(vsync: this, duration: const Duration(milliseconds: 1000))
-    ..repeat(reverse: true);
+  late final AnimationController _blink = AnimationController(vsync: this, duration: const Duration(milliseconds: 1000))..repeat(reverse: true);
 
   @override
   void dispose() {
@@ -635,14 +684,11 @@ Future<void> showSettings(BuildContext context, GameController g) {
                 BackupTile(g: g),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                  child: Text(
-                    switch (g.engine.remoteUsed) {
-                      true => 'Máy chấm: Pikafish trên máy chủ (mạnh, cần mạng).',
-                      false => 'Máy chấm: engine trong app (không kết nối được máy chủ Pikafish).',
-                      null => 'Máy chấm: Pikafish trên máy chủ khi có mạng, engine trong app khi không có mạng.',
-                    },
-                    style: TextStyle(fontSize: 13, color: pal.muted),
-                  ),
+                  child: Text(switch (g.engine.remoteUsed) {
+                    true => 'Máy chấm: Pikafish trên máy chủ (mạnh, cần mạng).',
+                    false => 'Máy chấm: engine trong app (không kết nối được máy chủ Pikafish).',
+                    null => 'Máy chấm: Pikafish trên máy chủ khi có mạng, engine trong app khi không có mạng.',
+                  }, style: TextStyle(fontSize: 13, color: pal.muted)),
                 ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
@@ -659,4 +705,40 @@ Future<void> showSettings(BuildContext context, GameController g) {
       },
     ),
   );
+}
+
+/// Phím tắt cho bàn phím rời của iPad, giống bản web: ← → tua, H gợi ý, U đi lại, F xoay bàn.
+class HardwareKeys extends StatelessWidget {
+  final GameController g;
+  final Widget child;
+  const HardwareKeys({super.key, required this.g, required this.child});
+
+  KeyEventResult _onKey(FocusNode _, KeyEvent e) {
+    if (e is! KeyDownEvent && e is! KeyRepeatEvent) return KeyEventResult.ignored;
+    // đang gõ trong ô nhập, hoặc phím tắt của hệ thống
+    final f = FocusManager.instance.primaryFocus?.context;
+    if (f != null && (f.widget is EditableText || f.findAncestorWidgetOfExactType<EditableText>() != null)) return KeyEventResult.ignored;
+    final hw = HardwareKeyboard.instance;
+    if (hw.isMetaPressed || hw.isControlPressed || hw.isAltPressed) return KeyEventResult.ignored;
+    final k = e.logicalKey;
+    if (k == LogicalKeyboardKey.arrowLeft || k == LogicalKeyboardKey.arrowRight) {
+      final d = k == LogicalKeyboardKey.arrowRight ? 1 : -1, to = g.navPos + d;
+      if (g.navOk && to >= 0 && to <= g.navLen) g.navGo(to);
+      return KeyEventResult.handled; // không để mũi tên nhảy tiêu điểm sang nút khác
+    }
+    if (e is KeyRepeatEvent) return KeyEventResult.ignored;
+    if (k == LogicalKeyboardKey.keyF) {
+      g.flipBoard();
+    } else if (k == LogicalKeyboardKey.keyH && g.mode != Mode.games && g.canHint) {
+      g.primaryAction();
+    } else if (k == LogicalKeyboardKey.keyU && g.mode == Mode.play && g.canUndo) {
+      g.secondaryAction();
+    } else {
+      return KeyEventResult.ignored;
+    }
+    return KeyEventResult.handled;
+  }
+
+  @override
+  Widget build(BuildContext context) => Focus(autofocus: true, onKeyEvent: _onKey, child: child);
 }

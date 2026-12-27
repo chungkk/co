@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 
 import 'package:co_tuong/engine/engine.dart';
 import 'package:co_tuong/game/controller.dart';
+import 'package:co_tuong/ui/board.dart';
 import 'package:co_tuong/ui/home.dart';
 import 'package:co_tuong/ui/theme.dart';
 import 'package:flutter/material.dart';
@@ -19,7 +20,12 @@ const sizes = {
   'ipad-mini': Size(744, 1133),
   'ipad11': Size(834, 1194),
   'ipad11-ngang': Size(1194, 834),
+  'ipad13': Size(1032, 1376),
   'ipad13-ngang': Size(1376, 1032),
+  // chia đôi màn hình, cửa sổ nhỏ
+  'ipad-nua': Size(590, 834),
+  'ipad-hep': Size(375, 1194),
+  'ipad-cua-so': Size(720, 700),
 };
 
 Future<void> loadFonts() async {
@@ -72,7 +78,13 @@ void main() {
             }
           }
         });
-        await tester.pumpWidget(MaterialApp(debugShowCheckedModeBanner: false, theme: buildTheme(Brightness.light), home: HomePage(g: g)));
+        await tester.pumpWidget(
+          MaterialApp(
+            debugShowCheckedModeBanner: false,
+            theme: buildTheme(Brightness.light),
+            home: HomePage(g: g),
+          ),
+        );
         await tester.pump(const Duration(milliseconds: 500));
         expect(tester.takeException(), isNull);
         if (shotDir != null) {
@@ -88,6 +100,69 @@ void main() {
     }
   }
 
+  testWidgets('iPad: bàn phím ảo không bóp nhỏ bàn cờ, bàn phím rời tua và xoay bàn', (tester) async {
+    addTearDown(tester.view.reset);
+    SharedPreferences.setMockInitialValues({});
+    late GameController g;
+    await tester.runAsync(() async {
+      g = GameController(Store(await SharedPreferences.getInstance()));
+      await g.init();
+      await g.setMode(Mode.course);
+      final end = DateTime.now().add(const Duration(seconds: 15));
+      while (g.cs.line == null && DateTime.now().isBefore(end)) {
+        await Future.delayed(const Duration(milliseconds: 50));
+      }
+    });
+    tester.view.devicePixelRatio = 2;
+    tester.view.physicalSize = const Size(1194, 834) * 2;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.light),
+        home: HomePage(g: g),
+      ),
+    );
+    await tester.pump();
+    final before = tester.getSize(find.byType(BoardView));
+    tester.view.viewInsets = const FakeViewPadding(bottom: 420 * 2);
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(tester.getSize(find.byType(BoardView)), before);
+    tester.view.viewInsets = FakeViewPadding.zero;
+    await tester.pump();
+    // bàn phím rời
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    expect(g.navPos, 2);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    expect(g.navPos, 1);
+    final flip = g.flip;
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    expect(g.flip, !flip);
+    await tester.pump(const Duration(seconds: 1));
+    // dọc: đang gõ thì hai cột chiếm chỗ bàn cờ, ô nhập giữ tiêu điểm và nhận chữ f như bình thường
+    tester.view.physicalSize = const Size(834, 1194) * 2;
+    await tester.pump();
+    expect(find.byType(BoardView), findsOneWidget);
+    final field = find.byType(TextField).first;
+    await tester.ensureVisible(field);
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(field);
+    await tester.pump();
+    tester.view.viewInsets = const FakeViewPadding(bottom: 400 * 2);
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(find.byType(BoardView), findsNothing); // Offstage
+    final f2 = g.flip;
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    expect(g.flip, f2, reason: 'đang gõ chữ thì không chạy phím tắt');
+    expect(tester.testTextInput.hasAnyClients, isTrue, reason: 'bàn phím không bị đóng khi bàn cờ ẩn');
+    tester.view.viewInsets = FakeViewPadding.zero;
+    await tester.pump();
+    expect(find.byType(BoardView), findsOneWidget);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.runAsync(() async => g.dispose());
+  });
+
   testWidgets('hiệu ứng đi quân và ăn quân chạy trọn vẹn', (tester) async {
     tester.view.physicalSize = const Size(402, 874) * 3;
     tester.view.devicePixelRatio = 3;
@@ -99,7 +174,12 @@ void main() {
       await g.init();
       await g.setMode(Mode.puzzle);
     });
-    await tester.pumpWidget(MaterialApp(theme: buildTheme(Brightness.light), home: HomePage(g: g)));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.light),
+        home: HomePage(g: g),
+      ),
+    );
     await tester.pump();
     // tìm một bài có nước giải là nước ăn quân để thử cả hiệu ứng quân bị ăn
     var idx = 0;
